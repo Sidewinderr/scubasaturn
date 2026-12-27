@@ -127,6 +127,11 @@ static int autoframeskipenab=0;
 static int throttlespeed=0;
 s64 lastticks=0;
 static int fps;
+extern "C" {
+int g_scuba_emu_fps = 60;
+int g_scuba_target_fps = 60;
+int g_scuba_vdp1_fps = 0;
+}
 int vdp2_is_odd_frame = 0;
 // Asyn rendering
 YabEventQueue * evqueue = NULL; // Event Queue for async rendring
@@ -1618,6 +1623,14 @@ static void FPSDisplay(void)
    else
    {
       OSDPushMessage(OSDMSG_FPS, 1, "%02d/%02d FPS skip=%d vdp1=%02d", fps, yabsys.IsPal ? 50 : 60, show_skipped_frame, show_vdp1_frame);
+   }
+   {
+      extern int g_scuba_emu_fps;
+      extern int g_scuba_target_fps;
+      extern int g_scuba_vdp1_fps;
+      g_scuba_emu_fps = fps;
+      g_scuba_target_fps = yabsys.IsPal ? 50 : 60;
+      g_scuba_vdp1_fps = show_vdp1_frame;
    }
    if (getenv("SCUBA_STATS")) {
       static int s_last_sec = -1;

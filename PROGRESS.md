@@ -25,7 +25,9 @@ Everything (UI, docs, logs, commits) is in **English**.
   - `SIGTERM` flushes backup RAM and exits cleanly (`EXIT=0`).
   - ALSA `default` confirmed 48 kHz S16 stereo (`/run/banana/asound.conf`).
   - Note: still need to verify `.m3u` multi-disc switching and lid close `SIGSTOP`/`SIGCONT` in final QA pass.
-- [ ] **M3 — In-game touch dashboard**: 640×480 EasyPSP/EasyCast-style dashboard, ≥64 px targets, 2.4 s two-tap confirm, disc switch, Hardcore rules, light/dark themes.
+- [x] **M3 — In-game touch dashboard**: Implemented crash-proof CPU RGBA8888 640×480 dashboard (`scuba_dashboard.h`, EasyPSP/EasyCast-style, English, light/dark themes synced with `/data/banana/settings.conf`, ≥64 px targets, 2.4 s `TAP AGAIN` confirm, separate speed% / VDP1 FPS, clock, battery, Hardcore guards, disc switch).
+  - Verified on real RG DS: dashboard renders cleanly, touch buttons respond, physical buttons respond, **59–60/60 FPS, `skip=0`, `vdp1=30–61`**, `EXIT=0` via `Select+Start`, zero crashes.
+  - Note: NanoVG (`MenuScreen` / `OSDNnovg`) is broken on Mesa 25.0.7 Panfrost GLES 3.1 (caused segfault in M0/M3 and black top screen on `F`/`MENU`); will be replaced by our own CPU RGBA menu/library in M4.
 - [ ] **M4 — Peel-style library & per-game settings**: 4×2 grid, L/R tabs (All/Recent/Favorites), `.m3u` single entry, Play button, button-only and touch-only UX.
 - [ ] **M5 — Remapping, screen swap, themes, RetroAchievements, error recovery**.
 - [ ] **M6 — Installer, updater, English README with screenshots, release archive + SHA-256**.
