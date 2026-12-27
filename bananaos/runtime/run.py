@@ -16,6 +16,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+import boxart
+import cheats as cheats_mod
 
 HERE = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("SCUBA_ROOT", "/data/banana/scubasaturn"))
@@ -153,6 +155,18 @@ class DualLibrary:
 
         self.sdl = c.CDLL("libSDL2-2.0.so.0")
         self.ttf = c.CDLL("libSDL2_ttf-2.0.so.0")
+        try:
+            self.img = c.CDLL("libSDL2_image-2.0.so.0")
+            self.img_load_tex = self.img.IMG_LoadTexture
+            self.img_load_tex.restype = c.c_void_p
+            self.img_load_tex.argtypes = [c.c_void_p, c.c_char_p]
+        except OSError:
+            self.img = None
+            self.img_load_tex = None
+        self.cover_cache = {}
+        self.cover_dirty = False
+        self.cheat_status = ""
+        boxart.download_all_missing_async(games, on_done=lambda n: setattr(self, "cover_dirty", n > 0))
         P, I = c.c_void_p, c.c_int
 
         def api(lib, name, res, *args):
@@ -267,6 +281,20 @@ class DualLibrary:
         else:
             self.outline(self.r, c.byref(rc))
 
+    def get_cover_tex(self, rom_stem: str):
+        if self.cover_dirty:
+            self.cover_cache.clear()
+            self.cover_dirty = False
+        if rom_stem in self.cover_cache:
+            return self.cover_cache[rom_stem]
+        tex = None
+        if self.img_load_tex:
+            p = boxart.cover_path(rom_stem)
+            if p.is_file():
+                tex = self.img_load_tex(self.r, str(p).encode("utf-8"))
+        self.cover_cache[rom_stem] = tex
+        return tex
+
     def draw(self) -> None:
         pal = self.palette()
         self.color(self.r, *pal["bg"], 255)
@@ -305,8 +333,12 @@ class DualLibrary:
             if sel:
                 self.rect(cx + 1, cy + 1, cw - 2, ch - 2, pal["accent"], fill=False)
             self.rect(cx + 10, cy + 10, cw - 20, 104, pal["bg"])
-            badge = "MULTI" if g["multi"] else g["ext"]
-            self.draw_text(self.f_med, badge, cx + 44, cy + 50, pal["accent"])
+            ctex = self.get_cover_tex(g["name"])
+            if ctex:
+                self.rcopy(self.r, ctex, None, c.byref(self.R(cx + 10, cy + 10, cw - 20, 104)))
+            else:
+                badge = "MULTI" if g["multi"] else g["ext"]
+                self.draw_text(self.f_med, badge, cx + 44, cy + 50, pal["accent"])
             if g["path"] in favs:
                 self.draw_text(self.f_sm, "*", cx + cw - 22, cy + 14, pal["accent"])
             short = g["name"][:18]
@@ -332,7 +364,11 @@ class DualLibrary:
             g = games[self.sel]
             self.rect(ox + 16, 76, self.pw - 32, 130, pal["card"])
             self.rect(ox + 28, 90, 102, 102, pal["bg"])
-            self.draw_text(self.f_med, g["ext"], ox + 56, 130, pal["accent"])
+            dtex = self.get_cover_tex(g["name"])
+            if dtex:
+                self.rcopy(self.r, dtex, None, c.byref(self.R(ox + 28, 90, 102, 102)))
+            else:
+                self.draw_text(self.f_med, g["ext"], ox + 56, 130, pal["accent"])
             self.draw_text(self.f_title, g["name"], ox + 146, 98, pal["ink"], self.pw - 180)
             info = "Multi-disc (.m3u)" if g["multi"] else f"Format: {g['ext']}"
             self.draw_text(self.f_sm, info, ox + 146, 138, pal["dim"])

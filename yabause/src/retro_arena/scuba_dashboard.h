@@ -165,6 +165,7 @@ public:
     int disc_total = 1;
     bool paused = false;
     bool fastfwd = false;
+    int ff_mode = 0; // 0=off, 1=2x, 2=3x, 3=max
     bool muted = false;
     bool hardcore = false;
     bool light_theme = false;
@@ -325,10 +326,10 @@ public:
         poll_system(now);
 
         if (emu_fps != last_fps_ || vdp1_fps != last_vdp1_ || paused != last_paused_ ||
-            fastfwd != last_ff_ || muted != last_mute_ || slot != last_slot_ ||
+            fastfwd != last_ff_ || ff_mode != last_ff_mode_ || muted != last_mute_ || slot != last_slot_ ||
             hardcore != last_hc_ || disc_idx != last_disc_) {
             last_fps_ = emu_fps; last_vdp1_ = vdp1_fps; last_paused_ = paused;
-            last_ff_ = fastfwd; last_mute_ = muted; last_slot_ = slot;
+            last_ff_ = fastfwd; last_ff_mode_ = ff_mode; last_mute_ = muted; last_slot_ = slot;
             last_hc_ = hardcore; last_disc_ = disc_idx;
             dirty_ = true;
         }
@@ -381,7 +382,7 @@ public:
 private:
     std::vector<uint32_t> pixels_;
     bool dirty_ = true;
-    int last_fps_ = -1, last_vdp1_ = -1, last_slot_ = -1, last_disc_ = -1;
+    int last_fps_ = -1, last_vdp1_ = -1, last_slot_ = -1, last_disc_ = -1, last_ff_mode_ = -1;
     bool last_paused_ = false, last_ff_ = false, last_mute_ = false, last_hc_ = false;
 
     GLuint prog_ = 0, tex_ = 0;
@@ -509,8 +510,9 @@ private:
         text_centered(584, 43, bat, 1, (battery_pct >= 0 && battery_pct <= 15 && !charging) ? t.warn : t.ink);
 
         // Left buttons
+        const char *ff_lbl = (ff_mode == 1) ? "FF 2X" : (ff_mode == 2) ? "FF 3X" : (ff_mode == 3) ? "FF MAX" : "FAST FWD";
         button(12,  86, 140, 94, paused ? "RESUME" : "PAUSE", paused || pressed == ACT_PAUSE, false, t);
-        button(12, 190, 140, 94, "FAST FWD", fastfwd || pressed == ACT_FASTFWD, hardcore, t);
+        button(12, 190, 140, 94, ff_lbl, fastfwd || pressed == ACT_FASTFWD, hardcore, t);
         button(12, 294, 140, 94, muted ? "UNMUTE" : "MUTE", muted || pressed == ACT_MUTE, false, t);
 
         // Center card

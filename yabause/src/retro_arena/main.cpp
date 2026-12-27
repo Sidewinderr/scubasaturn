@@ -337,8 +337,54 @@ static void ScubaDrawCompanionM1(void)
   glDisable(GL_SCISSOR_TEST);
 }
 
+static std::atomic<int> g_scuba_ff_mode(0); // 0=off, 1=2x, 2=3x, 3=unlimited
+
+static void ScubaCycleFastForward()
+{
+  if (RA_HardcoreActive()) {
+    g_scuba_dash.show_notice("HARDCORE: NO FFWD", 2.0);
+    return;
+  }
+  int next = (g_scuba_ff_mode.load() + 1) % 4;
+  g_scuba_ff_mode.store(next);
+  g_scuba_dash.ff_mode = next;
+  g_scuba_dash.fastfwd = (next > 0);
+  if (next == 0) {
+    VDP2SetFrameLimit(0);
+    if (!g_scuba_dash.muted && !g_scuba_dash.paused && !g_scuba_menu.open) ScspUnMuteAudio(1);
+    g_scuba_dash.show_notice("FAST FWD OFF", 1.2);
+  } else if (next == 1) {
+    VDP2SetFrameLimit(2); // 120Hz (2x)
+    ScspMuteAudio(1);
+    g_scuba_dash.show_notice("FAST FWD 2X", 1.2);
+  } else if (next == 2) {
+    VDP2SetFrameLimit(1); // unlimited, paced by stride=3
+    ScspMuteAudio(1);
+    g_scuba_dash.show_notice("FAST FWD 3X", 1.2);
+  } else {
+    VDP2SetFrameLimit(1); // unlimited, paced by stride=4
+    ScspMuteAudio(1);
+    g_scuba_dash.show_notice("FAST FWD MAX", 1.2);
+  }
+  if (getenv("SCUBA_STATS")) {
+    fprintf(stderr, "[SCUBA_FF] mode=%d\n", next);
+    fflush(stderr);
+  }
+}
+
 void YuiSwapBuffers(void)
 {
+  static int s_ff_skip = 0;
+  int ff = g_scuba_ff_mode.load();
+  if (ff > 0) {
+    int stride = (ff == 1) ? 2 : (ff == 2) ? 3 : 4;
+    if ((s_ff_skip++ % stride) != 0) {
+      /* Bypass BP_GBM_Present() 60 Hz vblank wait on intermediate frames. */
+      return;
+    }
+  } else {
+    s_ff_skip = 0;
+  }
   if (g_scuba_panel_w > 0) {
     int dash_x = (g_scuba_panel_x == 0) ? g_scuba_panel_w : 0;
     g_scuba_dash.emu_fps = g_scuba_emu_fps;
@@ -937,6 +983,7 @@ int main(int argc, char** argv)
       }
       if (act & 4) ScubaAdjustBrightness(+10);
       if (act & 8) ScubaAdjustBrightness(-10);
+      if (act & 16) ScubaCycleFastForward();
       if (g_scuba_menu.open && mkey >= 0) {
         int mid = g_scuba_menu.on_button(mkey);
         if (mid == scuba::MI_RESUME) {
@@ -1185,15 +1232,7 @@ int main(int argc, char** argv)
             else if (!g_scuba_dash.muted) ScspUnMuteAudio(1);
             g_scuba_dash.show_notice(g_scuba_dash.paused ? "PAUSED" : "RESUMED", 1.2);
           } else if (dact == scuba::ACT_FASTFWD) {
-            g_scuba_dash.fastfwd = !g_scuba_dash.fastfwd;
-            if (g_scuba_dash.fastfwd) {
-              VDP2SetFrameLimit(1);
-              ScspMuteAudio(1);
-            } else {
-              VDP2SetFrameLimit(0);
-              if (!g_scuba_dash.muted && !g_scuba_dash.paused) ScspUnMuteAudio(1);
-            }
-            g_scuba_dash.show_notice(g_scuba_dash.fastfwd ? "FAST FWD ON" : "FAST FWD OFF", 1.2);
+            ScubaCycleFastForward();
           } else if (dact == scuba::ACT_MUTE) {
             g_scuba_dash.muted = !g_scuba_dash.muted;
             if (g_scuba_dash.muted) ScspMuteAudio(1);

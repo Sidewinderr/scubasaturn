@@ -51,7 +51,7 @@ public:
         }
     }
 
-    // Returns bitmask: 1 = toggle menu, 2 = quit, 4 = brightness+, 8 = brightness-
+    // Returns bitmask: 1 = toggle menu, 2 = quit, 4 = brightness+, 8 = brightness-, 16 = cycle fastfwd
     int poll(bool log_events, bool menu_open = false, int *menu_key_out = nullptr) {
         if (fd_ < 0) open_device();
         if (fd_ < 0) return 0;
@@ -91,6 +91,10 @@ public:
             }
             if (down && select_held_ && ev.code == BTN_DPAD_DOWN) {
                 actions |= 8;
+                continue;
+            }
+            if (down && select_held_ && ev.code == BTN_TR2) {
+                actions |= 16; // Select + R2: cycle fast forward
                 continue;
             }
 
