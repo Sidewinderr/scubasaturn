@@ -123,6 +123,7 @@ extern "C" {
 #include "InputManager.h"
 #include "MenuScreen.h"
 #include "scuba_dashboard.h"
+#include "scuba_menu.h"
 extern "C" {
   extern int g_scuba_emu_fps;
   extern int g_scuba_target_fps;
@@ -130,6 +131,7 @@ extern "C" {
 }
 extern "C" void VDP2SetFrameLimit(int mode);
 static scuba::Dashboard g_scuba_dash;
+static scuba::InGameMenu g_scuba_menu;
 static int g_scuba_win_w = 1280;
 static int g_scuba_win_h = 480;
 static bool g_scuba_m3_screenshot_req = false;
@@ -910,16 +912,71 @@ int main(int argc, char** argv)
       return 0;
     }
     {
-      int act = g_scuba_joy.poll(getenv("SCUBA_STATS") != nullptr);
+      int mkey = -1;
+      int act = g_scuba_joy.poll(getenv("SCUBA_STATS") != nullptr, g_scuba_menu.open, &mkey);
       if (act & 2) {
         RA_Shutdown();
         YabauseDeInit();
         GlCleanShutdown();
         return 0;
       }
-      if (act & 1) { SDL_Event m = {}; m.type = evToggleMenu; SDL_PushEvent(&m); }
+      if (act & 1) {
+        bool opening = !g_scuba_menu.open;
+        g_scuba_menu.set_open(opening);
+        if (opening) {
+          g_scuba_menu.light_theme = g_scuba_dash.light_theme;
+          g_scuba_menu.swapped = (g_scuba_panel_x != 0);
+          g_scuba_menu.hardcore = RA_HardcoreActive();
+          g_scuba_menu.slot = g_scuba_dash.slot;
+          g_scuba_menu.dsp_on = (g_scsp_dsp_off == 0);
+          g_scuba_menu.interlace_half = (g_interlace_half_menu != 0);
+          ScspMuteAudio(1);
+        } else if (!g_scuba_dash.muted && !g_scuba_dash.paused && !g_scuba_dash.fastfwd) {
+          ScspUnMuteAudio(1);
+        }
+      }
       if (act & 4) ScubaAdjustBrightness(+10);
       if (act & 8) ScubaAdjustBrightness(-10);
+      if (g_scuba_menu.open && mkey >= 0) {
+        int mid = g_scuba_menu.on_button(mkey);
+        if (mid == scuba::MI_RESUME) {
+          g_scuba_menu.set_open(false);
+          if (!g_scuba_dash.muted && !g_scuba_dash.paused && !g_scuba_dash.fastfwd) ScspUnMuteAudio(1);
+        } else if (mid == scuba::MI_SAVE_STATE) {
+          g_scuba_m3_save_req = true;
+          g_scuba_menu.set_open(false);
+          if (!g_scuba_dash.muted && !g_scuba_dash.paused && !g_scuba_dash.fastfwd) ScspUnMuteAudio(1);
+        } else if (mid == scuba::MI_LOAD_STATE) {
+          g_scuba_m3_load_req = true;
+          g_scuba_menu.set_open(false);
+          if (!g_scuba_dash.muted && !g_scuba_dash.paused && !g_scuba_dash.fastfwd) ScspUnMuteAudio(1);
+        } else if (mid == scuba::MI_RESET) {
+          YabauseReset();
+          RA_OnReset(cheats_on());
+          g_scuba_menu.set_open(false);
+          if (!g_scuba_dash.muted && !g_scuba_dash.paused && !g_scuba_dash.fastfwd) ScspUnMuteAudio(1);
+        } else if (mid == scuba::MI_SWAP_SCREENS) {
+          int pw = g_scuba_panel_w > 0 ? g_scuba_panel_w : 640;
+          g_scuba_panel_x = g_scuba_menu.swapped ? pw : 0;
+          Preference pr(cdpath);
+          VIDCore->Resize(g_scuba_panel_x, 0, pw, g_scuba_panel_h > 0 ? g_scuba_panel_h : 480, 1, pr.getInt("Aspect rate", 0));
+        } else if (mid == scuba::MI_THEME) {
+          g_scuba_dash.light_theme = g_scuba_menu.light_theme;
+        } else if (mid == scuba::MI_CD_VOL) {
+          ScspSetCddaVolume(g_scuba_menu.cd_vol);
+        } else if (mid == scuba::MI_SFX_VOL) {
+          ScspSetSfxVolume(g_scuba_menu.sfx_vol);
+        } else if (mid == scuba::MI_DSP) {
+          g_scsp_dsp_off = g_scuba_menu.dsp_on ? 0 : 1;
+        } else if (mid == scuba::MI_INTERLACE_HALF) {
+          g_interlace_half_menu = g_scuba_menu.interlace_half ? 1 : 0;
+        } else if (mid == scuba::MI_QUIT) {
+          RA_Shutdown();
+          YabauseDeInit();
+          GlCleanShutdown();
+          return 0;
+        }
+      }
     }
     SDL_Event e;
     event_count = 0;
@@ -1143,7 +1200,19 @@ int main(int argc, char** argv)
             else if (!g_scuba_dash.paused) ScspUnMuteAudio(1);
             g_scuba_dash.show_notice(g_scuba_dash.muted ? "MUTED" : "UNMUTED", 1.2);
           } else if (dact == scuba::ACT_MENU) {
-            SDL_Event m = {}; m.type = evToggleMenu; SDL_PushEvent(&m);
+            bool opening = !g_scuba_menu.open;
+            g_scuba_menu.set_open(opening);
+            if (opening) {
+              g_scuba_menu.light_theme = g_scuba_dash.light_theme;
+              g_scuba_menu.swapped = (g_scuba_panel_x != 0);
+              g_scuba_menu.hardcore = RA_HardcoreActive();
+              g_scuba_menu.slot = g_scuba_dash.slot;
+              g_scuba_menu.dsp_on = (g_scsp_dsp_off == 0);
+              g_scuba_menu.interlace_half = (g_interlace_half_menu != 0);
+              ScspMuteAudio(1);
+            } else if (!g_scuba_dash.muted && !g_scuba_dash.paused && !g_scuba_dash.fastfwd) {
+              ScspUnMuteAudio(1);
+            }
           } else if (dact == scuba::ACT_SAVE) {
             g_scuba_m3_save_req = true;
           } else if (dact == scuba::ACT_LOAD) {
@@ -1222,12 +1291,15 @@ int main(int argc, char** argv)
         VdpResume();
         g_scuba_dash.show_notice(r == 0 ? "SCREENSHOT SAVED" : "SCREENSHOT FAILED", 2.0);
       }
-      if (g_scuba_dash.paused) {
+      if (g_scuba_menu.open || g_scuba_dash.paused) {
         usleep(16 * 1000);
         if (g_scuba_panel_w > 0) {
           VdpRevoke();
           SDL_GL_MakeCurrent(wnd, glc);
           int dash_x = (g_scuba_panel_x == 0) ? g_scuba_panel_w : 0;
+          if (g_scuba_menu.open) {
+            g_scuba_menu.draw_gl(g_scuba_win_w, g_scuba_win_h, g_scuba_panel_x);
+          }
           g_scuba_dash.draw_gl(g_scuba_win_w, g_scuba_win_h, dash_x);
           SDL_GL_SwapWindow(wnd);
           SDL_GL_MakeCurrent(wnd, nullptr);

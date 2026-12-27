@@ -52,11 +52,12 @@ public:
     }
 
     // Returns bitmask: 1 = toggle menu, 2 = quit, 4 = brightness+, 8 = brightness-
-    int poll(bool log_events) {
+    int poll(bool log_events, bool menu_open = false, int *menu_key_out = nullptr) {
         if (fd_ < 0) open_device();
         if (fd_ < 0) return 0;
 
         int actions = 0;
+        if (menu_key_out) *menu_key_out = -1;
         struct input_event ev;
         while (true) {
             ssize_t n = ::read(fd_, &ev, sizeof(ev));
@@ -90,6 +91,11 @@ public:
             }
             if (down && select_held_ && ev.code == BTN_DPAD_DOWN) {
                 actions |= 8;
+                continue;
+            }
+
+            if (menu_open) {
+                if (down && menu_key_out) *menu_key_out = (int)ev.code;
                 continue;
             }
 

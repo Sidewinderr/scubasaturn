@@ -28,9 +28,9 @@ Everything (UI, docs, logs, commits) is in **English**.
 - [x] **M3 — In-game touch dashboard**: Implemented crash-proof CPU RGBA8888 640×480 dashboard (`scuba_dashboard.h`, EasyPSP/EasyCast-style, English, light/dark themes synced with `/data/banana/settings.conf`, ≥64 px targets, 2.4 s `TAP AGAIN` confirm, separate speed% / VDP1 FPS, clock, battery, Hardcore guards, disc switch).
   - Verified on real RG DS: dashboard renders cleanly, touch buttons respond, physical buttons respond, **59–60/60 FPS, `skip=0`, `vdp1=30–61`**, `EXIT=0` via `Select+Start`, zero crashes.
   - Note: NanoVG (`MenuScreen` / `OSDNnovg`) is broken on Mesa 25.0.7 Panfrost GLES 3.1 (caused segfault in M0/M3 and black top screen on `F`/`MENU`); will be replaced by our own CPU RGBA menu/library in M4.
-- [ ] **M4 — Peel-style library & per-game settings**: 4×2 grid, L/R tabs (All/Recent/Favorites), `.m3u` single entry, Play button, button-only and touch-only UX.
-- [ ] **M5 — Remapping, screen swap, themes, RetroAchievements, error recovery**.
-- [ ] **M6 — Installer, updater, English README with screenshots, release archive + SHA-256**.
+- [x] **M4 — Peel-style library & CPU in-game menu**: Built crash-proof `ScubaMenu` (`scuba_menu.h`, zero NanoVG: Resume, Save/Load, Reset, live Screen Swap, Theme toggle, CD/SFX volume, DSP, Half-Height BG, Quit) + Peel-style 2-screen Python library (`bananaos/runtime/run.py`, 4×2 grid, L/R tabs All/Recent/Favorites, `.m3u` single entry, Play button, BacklightGuard). Deployed to real RG DS as `runtime/0.1.0/` under single `Apps → ScubaSaturn` tile.
+- [ ] **M5 — Remapping, screen swap, themes, RetroAchievements, error recovery**: Live screen swap + theme toggle + Hardcore guards implemented; awaiting device test of full v0.1.0 flow.
+- [ ] **M6 — Installer, updater, English README with screenshots, release archive + SHA-256**: Draft `Install-ScubaSaturn.sh`, `scubasaturn_update.py`, and `ScubaSaturn.sh` created; awaiting device verification and release packaging.
 
 ## Host Environment Notes
 
