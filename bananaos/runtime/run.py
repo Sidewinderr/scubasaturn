@@ -176,6 +176,9 @@ class DualLibrary:
         self.cht_items = []
         self.cht_file = None
         self.cht_status = ""
+        self.cht_filter = ""   # "", ":on", ":off"
+        self.cht_page = 0
+        self.ar_input = ""
         self.tabs = ["All", "Recent", "Favorites"]
         self.running = True
         self.chosen = None
@@ -460,6 +463,8 @@ class DualLibrary:
             self.draw_ctrl_test(ox, pal)
         elif self.view == 4:
             self.draw_sys_info(ox, pal)
+        elif self.view == 5:
+            self.draw_ar_keypad(ox, pal, games)
         else:
             self.draw_details(ox, pal, games, favs)
 
@@ -543,29 +548,88 @@ class DualLibrary:
         self.draw_text(self.f_med, "NEXT PAGE  >", ox + 408, 431, pal["ink"] if self.set_page + 1 < total_pages else pal["dim"])
 
     def draw_cheats(self, ox: int, pal: dict, games: list) -> None:
-        self.rect(ox + 16, 14, self.pw - 32, 42, pal["card"])
-        self.draw_text(self.f_title, "Cheats", ox + 30, 21, pal["ink"])
-        self.draw_text(self.f_sm, "B: Back   A: Toggle / Fetch", ox + 388, 27, pal["dim"])
+        self.rect(ox + 16, 12, self.pw - 32, 46, pal["card"])
+        self.draw_text(self.f_title, "Cheats", ox + 30, 19, pal["ink"])
+        self.rect(ox + self.pw - 122, 18, 96, 34, pal["bg"])
+        self.rect(ox + self.pw - 122, 18, 96, 34, pal["border"], fill=False)
+        self.draw_text(self.f_sm, "B: BACK", ox + self.pw - 102, 26, pal["ink"])
 
-        items = [("FETCH FROM LIBRETRO-DATABASE", False, True), ("ALL OFF", False, True)]
-        for ch in self.cht_items:
-            items.append((ch["desc"][:46], ch["enable"], False))
+        # Top action bar (4 thumb-friendly buttons, 44px height)
+        filt_lbl = "ALL" if not self.cht_filter else ("ON ONLY" if self.cht_filter == ":on" else "OFF ONLY")
+        btns = [("FETCH", pal["card"]), ("ALL OFF", pal["card"]), ("+ AR CODE", pal["accent"]), (f"FILTER: {filt_lbl}", pal["card"])]
+        bw = 146
+        for bi, (lbl, bg) in enumerate(btns):
+            bx = ox + 16 + bi * (bw + 8)
+            self.rect(bx, 66, bw, 44, bg)
+            self.rect(bx, 66, bw, 44, pal["border"], fill=False)
+            fg = pal["accent_ink"] if bg == pal["accent"] else pal["ink"]
+            self.draw_text(self.f_sm, lbl, bx + 16, 80, fg, bw - 20)
 
-        self.cht_sel = max(0, min(self.cht_sel, len(items) - 1))
-        y0, rh = 66, 34
-        start = max(0, self.cht_sel - 8)
-        for vis, i in enumerate(range(start, min(len(items), start + 10))):
-            lbl, en, is_act = items[i]
-            sel = (i == self.cht_sel)
-            ry = y0 + vis * rh
-            self.rect(ox + 18, ry, self.pw - 36, rh - 4, pal["accent"] if sel else pal["card"])
-            fg = pal["accent_ink"] if sel else pal["ink"]
-            self.draw_text(self.f_sm, lbl, ox + 32, ry + 7, fg, 440)
-            if not is_act:
-                self.draw_text(self.f_sm, "ON" if en else "OFF", ox + self.pw - 76, ry + 7,
-                               pal["accent_ink"] if sel else (pal["accent"] if en else pal["dim"]))
+        shown = cheats_mod.filter_cheats(self.cht_items, self.cht_filter)
+        per_page = 6
+        total_pages = max(1, (len(shown) + per_page - 1) // per_page)
+        self.cht_page = max(0, min(self.cht_page, total_pages - 1))
+        start = self.cht_page * per_page
 
-        self.draw_text(self.f_sm, self.cht_status, ox + 22, self.h - 28, pal["dim"], self.pw - 44)
+        y0, rh = 120, 48
+        if not shown:
+            self.draw_text(self.f_med, "No matching cheats loaded.", ox + 200, 210, pal["dim"])
+            self.draw_text(self.f_sm, "Tap FETCH, + AR CODE, or put a .cht in userdata/.yabasanshiro/cheats/", ox + 66, 244, pal["dim"])
+        else:
+            for vis in range(per_page):
+                idx = start + vis
+                if idx >= len(shown):
+                    break
+                ch = shown[idx]
+                ry = y0 + vis * rh
+                sel = (idx == self.cht_sel)
+                self.rect(ox + 18, ry, self.pw - 36, rh - 4, pal["accent"] if sel else pal["card"])
+                fg = pal["accent_ink"] if sel else pal["ink"]
+                self.draw_text(self.f_sm, ch["desc"][:42], ox + 32, ry + 13, fg, 450)
+                self.draw_text(self.f_med, "ON" if ch["enable"] else "OFF", ox + self.pw - 86, ry + 10,
+                               pal["accent_ink"] if sel else (pal["accent"] if ch["enable"] else pal["dim"]))
+
+        # Footer pagination & status
+        self.rect(ox + 16, 418, 130, 46, pal["card"])
+        self.rect(ox + 16, 418, 130, 46, pal["border"], fill=False)
+        self.draw_text(self.f_sm, "< PREV", ox + 52, 433, pal["ink"] if self.cht_page > 0 else pal["dim"])
+
+        self.rect(ox + 494, 418, 130, 46, pal["card"])
+        self.rect(ox + 494, 418, 130, 46, pal["border"], fill=False)
+        self.draw_text(self.f_sm, "NEXT >", ox + 530, 433, pal["ink"] if self.cht_page + 1 < total_pages else pal["dim"])
+
+        self.draw_text(self.f_sm, f"Page {self.cht_page + 1}/{total_pages}  |  {self.cht_status}", ox + 158, 433, pal["dim"], 326)
+
+    def draw_ar_keypad(self, ox: int, pal: dict, games: list) -> None:
+        self.rect(ox + 16, 12, self.pw - 32, 46, pal["card"])
+        self.draw_text(self.f_title, "Add Action Replay Code", ox + 30, 19, pal["ink"])
+        self.rect(ox + self.pw - 122, 18, 96, 34, pal["bg"])
+        self.rect(ox + self.pw - 122, 18, 96, 34, pal["border"], fill=False)
+        self.draw_text(self.f_sm, "CANCEL", ox + self.pw - 102, 26, pal["ink"])
+
+        # Display box
+        self.rect(ox + 16, 68, self.pw - 32, 56, pal["card"])
+        self.rect(ox + 16, 68, self.pw - 32, 56, pal["accent"], fill=False)
+        shown = self.ar_input if self.ar_input else "160XXXXX YYYY"
+        self.draw_text(self.f_title, shown, ox + 34, 82, pal["ink"] if self.ar_input else pal["dim"])
+
+        keys = [
+            ["0", "1", "2", "3", "4", "5"],
+            ["6", "7", "8", "9", "A", "B"],
+            ["C", "D", "E", "F", "DEL", "CLR"],
+        ]
+        kw, kh = 96, 68
+        for r, row in enumerate(keys):
+            for col, k in enumerate(row):
+                bx = ox + 16 + col * (kw + 6)
+                by = 140 + r * (kh + 8)
+                self.rect(bx, by, kw, kh, pal["card"])
+                self.rect(bx, by, kw, kh, pal["border"], fill=False)
+                self.draw_text(self.f_title, k, bx + (22 if len(k) > 1 else 38), by + 18, pal["ink"])
+
+        # Save button
+        self.rect(ox + 16, 386, self.pw - 32, 70, pal["accent"])
+        self.draw_text(self.f_title, "SAVE & ENABLE CODE", ox + self.pw // 2 - 124, 406, pal["accent_ink"])
 
     def draw_ctrl_test(self, ox: int, pal: dict) -> None:
         self.rect(ox + 16, 12, self.pw - 32, 46, pal["card"])
@@ -793,17 +857,86 @@ class DualLibrary:
                 self.adjust_setting(1)
             return
 
+        if self.view == 5:  # AR Keypad
+            if py < 60:
+                self.view = 2
+                return
+            keys = [
+                ["0", "1", "2", "3", "4", "5"],
+                ["6", "7", "8", "9", "A", "B"],
+                ["C", "D", "E", "F", "DEL", "CLR"],
+            ]
+            if 140 <= py < 368:
+                r = (py - 140) // 76
+                col = (px - 16) // 102
+                if 0 <= r < 3 and 0 <= col < 6:
+                    k = keys[r][col]
+                    if k == "DEL":
+                        self.ar_input = self.ar_input[:-1]
+                    elif k == "CLR":
+                        self.ar_input = ""
+                    elif len(self.ar_input) < 12:
+                        self.ar_input += k
+                return
+            if 386 <= py <= 456 and games:
+                norm = cheats_mod.validate_ar_code(self.ar_input)
+                if norm:
+                    stem = games[self.sel]["name"]
+                    cheats_mod.append_manual_code(stem, f"Manual AR ({norm})", norm)
+                    self.ar_input = ""
+                    self.load_game_cheats(stem)
+                    self.cht_status = f"Added {norm}"
+                    self.view = 2
+                else:
+                    self.ar_input = ""
+            return
+
         if self.view == 2:  # Cheats
             if py < 60:
                 self.view = 0
                 return
-            start = max(0, self.cht_sel - 8)
-            vis = (py - 66) // 34
-            idx = start + vis
-            total = 2 + len(self.cht_items)
-            if 0 <= idx < total:
+            # Top action bar
+            if 66 <= py <= 110 and games:
+                stem = games[self.sel]["name"]
+                bi = (px - 16) // 154
+                if bi == 0:  # FETCH
+                    matches = cheats_mod.find_remote_matches(stem)
+                    if matches:
+                        cheats_mod.download_cht(matches[0])
+                        self.load_game_cheats(stem)
+                    else:
+                        self.cht_status = "No .cht match in libretro-database"
+                elif bi == 1:  # ALL OFF
+                    if self.cht_file:
+                        cheats_mod.write_cht_enables(self.cht_file, {c["idx"]: False for c in self.cht_items})
+                        self.load_game_cheats(stem)
+                        self.cht_status = "All cheats turned OFF"
+                elif bi == 2:  # + AR CODE
+                    self.ar_input = ""
+                    self.view = 5
+                elif bi == 3:  # FILTER
+                    order = ["", ":on", ":off"]
+                    self.cht_filter = order[(order.index(self.cht_filter) + 1) % 3]
+                    self.cht_page = 0
+                return
+            # Footer pagination
+            shown = cheats_mod.filter_cheats(self.cht_items, self.cht_filter)
+            per_page = 6
+            total_pages = max(1, (len(shown) + per_page - 1) // per_page)
+            if py >= 416:
+                if px < 160 and self.cht_page > 0:
+                    self.cht_page -= 1
+                elif px >= 480 and self.cht_page + 1 < total_pages:
+                    self.cht_page += 1
+                return
+            # Cheat rows
+            vis = (py - 120) // 48
+            idx = self.cht_page * per_page + vis
+            if 0 <= vis < per_page and 0 <= idx < len(shown) and self.cht_file:
+                item = shown[idx]
+                item["enable"] = not item["enable"]
+                cheats_mod.write_cht_enables(self.cht_file, {item["idx"]: item["enable"]})
                 self.cht_sel = idx
-                self.handle_key(305, True)
             return
 
         # Library details view (bottom panel 640x480)
