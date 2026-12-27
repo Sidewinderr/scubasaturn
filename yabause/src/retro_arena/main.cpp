@@ -25,6 +25,15 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301  USA
 extern "C" { void ScspSetCddaVolume(int v); void ScspSetSfxVolume(int v); }
 extern "C" { extern int g_scsp_dsp_off; }       /* scsp.c */
 extern "C" { extern int g_interlace_half_menu; }   /* vidogl.c */
+extern "C" {
+  extern int g_scuba_panel_x;
+  extern int g_scuba_panel_w;
+  extern int g_scuba_panel_h;
+}
+#include <atomic>
+static std::atomic<int> g_scuba_touch_down(0);
+static std::atomic<int> g_scuba_touch_x(320);
+static std::atomic<int> g_scuba_touch_y(240);
 #include <exception>
 #include <functional>
 #include <string>
@@ -224,8 +233,61 @@ void YuiErrorMsg(const char *string)
   LOG("%s",string);
 }
 
+static void ScubaDrawCompanionM1(void)
+{
+  if (g_scuba_panel_w <= 0) return;
+  const int dx = (g_scuba_panel_x == 0) ? g_scuba_panel_w : 0;
+  const int dw = g_scuba_panel_w;
+  const int dh = g_scuba_panel_h;
+
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glEnable(GL_SCISSOR_TEST);
+
+  // Background fill (dark slate)
+  glScissor(dx, 0, dw, dh);
+  glClearColor(0.08f, 0.10f, 0.14f, 1.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
+
+  // Outer accent border (amber)
+  glClearColor(0.96f, 0.72f, 0.16f, 1.0f);
+  glScissor(dx, 0, dw, 6);        glClear(GL_COLOR_BUFFER_BIT);
+  glScissor(dx, dh - 6, dw, 6);   glClear(GL_COLOR_BUFFER_BIT);
+  glScissor(dx, 0, 6, dh);        glClear(GL_COLOR_BUFFER_BIT);
+  glScissor(dx + dw - 6, 0, 6, dh); glClear(GL_COLOR_BUFFER_BIT);
+
+  // Simple 3-cell test bar grid matching dashboard layout regions
+  glClearColor(0.16f, 0.19f, 0.25f, 1.0f);
+  glScissor(dx + 16, dh - 68, dw - 32, 48); glClear(GL_COLOR_BUFFER_BIT); // header
+  glScissor(dx + 16, 86, 136, dh - 170);    glClear(GL_COLOR_BUFFER_BIT); // left controls
+  glScissor(dx + dw - 152, 86, 136, dh - 170); glClear(GL_COLOR_BUFFER_BIT); // right slots
+  glScissor(dx + 164, 86, dw - 328, dh - 170); glClear(GL_COLOR_BUFFER_BIT); // center card
+  glScissor(dx + 16, 16, (dw - 44) / 2, 56);   glClear(GL_COLOR_BUFFER_BIT); // bottom-left
+  glScissor(dx + 28 + (dw - 44) / 2, 16, (dw - 44) / 2, 56); glClear(GL_COLOR_BUFFER_BIT); // bottom-right
+
+  // Live touch marker (GL origin is bottom-left)
+  int tx = g_scuba_touch_x.load();
+  int ty = dh - 1 - g_scuba_touch_y.load();
+  int sz = g_scuba_touch_down.load() ? 48 : 22;
+  if (g_scuba_touch_down.load()) {
+    glClearColor(0.29f, 0.77f, 0.51f, 1.0f); // green while pressed
+  } else {
+    glClearColor(0.96f, 0.72f, 0.16f, 1.0f); // amber at last touch point
+  }
+  int mx = dx + tx - sz / 2;
+  int my = ty - sz / 2;
+  if (mx < dx) mx = dx;
+  if (mx + sz > dx + dw) mx = dx + dw - sz;
+  if (my < 0) my = 0;
+  if (my + sz > dh) my = dh - sz;
+  glScissor(mx, my, sz, sz);
+  glClear(GL_COLOR_BUFFER_BIT);
+
+  glDisable(GL_SCISSOR_TEST);
+}
+
 void YuiSwapBuffers(void)
 {
+  ScubaDrawCompanionM1();
   SDL_GL_SwapWindow(wnd);
   SetOSDToggle(g_EnagleFPS);
 }
@@ -697,7 +759,20 @@ int main(int argc, char** argv)
   if (cheats_on()) RA_CheatsUsed();
 
   p = new Preference(cdpath);
-  VIDCore->Resize(0,0,width,height,1,p->getInt("Aspect rate",0));
+  if (width >= height * 2) {
+    int pw = width / 2;
+    g_scuba_panel_x = (getenv("SCUBA_SWAP") != nullptr) ? pw : 0;
+    g_scuba_panel_w = pw;
+    g_scuba_panel_h = height;
+    if (getenv("SCUBA_STATS")) {
+      fprintf(stderr, "[SCUBA] Dual-panel active: game=(%d,0,%dx%d) companion=(%d,0,%dx%d)\n",
+              g_scuba_panel_x, pw, height, g_scuba_panel_x == 0 ? pw : 0, pw, height);
+      fflush(stderr);
+    }
+    VIDCore->Resize(g_scuba_panel_x, 0, pw, height, 1, p->getInt("Aspect rate", 0));
+  } else {
+    VIDCore->Resize(0, 0, width, height, 1, p->getInt("Aspect rate", 0));
+  }
   delete p;
   
   SDL_GL_MakeCurrent(wnd,nullptr);
@@ -903,6 +978,23 @@ int main(int argc, char** argv)
         hideMenuScreen();
       }
 
+      if (e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION || e.type == SDL_FINGERUP) {
+        int fx = (int)(e.tfinger.x * width);
+        int fy = (int)(e.tfinger.y * height);
+        int comp_x = (g_scuba_panel_x == 0) ? g_scuba_panel_w : 0;
+        if (g_scuba_panel_w > 0 && fx >= comp_x && fx < comp_x + g_scuba_panel_w) {
+          g_scuba_touch_x.store(fx - comp_x);
+          g_scuba_touch_y.store(fy);
+          g_scuba_touch_down.store(e.type != SDL_FINGERUP ? 1 : 0);
+          if (getenv("SCUBA_STATS")) {
+            fprintf(stderr, "[SCUBA_TOUCH] type=%u panel=(%d,%d) win=(%d,%d)\n",
+                    e.type, fx - comp_x, fy, fx, fy);
+            fflush(stderr);
+          }
+        } else if (e.type == SDL_FINGERUP) {
+          g_scuba_touch_down.store(0);
+        }
+      }
       inputmng->parseEvent(e);
       if( menu_show ){
         menu->onEvent( e );

@@ -13,7 +13,11 @@ Everything (UI, docs, logs, commits) is in **English**.
   - `Prisoner of Ice` (Original res, CS ON, `schedutil`/`simple_ondemand`): locked **59–60/60 FPS, `skip=0`, `vdp1=30–60`**, `EXIT=0`.
   - **Zero-copy two-panel SDL2 confirmed** (`SDL_VIDEODRIVER=offscreen`, `SDL_BANANA_PANELS=side`, `SDL_BANANA_TRACE=1`): `EGL on GBM: 0 (ok)`, `gbm surface 1280x480`, **59–60/60 FPS, `skip=0`, `vdp1=30–61`**, `EXIT=0`, no CRTC restore errors.
   - Note: `Show Fps=1` triggered a segfault (`EXIT=139`) in NanoVG OSD during the earlier `kmsdrm` run — to be investigated/replaced by our dashboard FPS readout.
-- [ ] **M1 — 1280×480 two-panel window**: Game on top, test pattern + touch test below. Measure speed cost against M0 (target <2%).
+- [x] **M1 — 1280×480 two-panel window**: Game isolated on top panel `(0,0,640x480)` via `g_scuba_panel_x/w/h` in `vidogl.c` and scissored clears in `ygles.c`; companion test pattern + live touch marker rendered on bottom panel `(640,0,640x480)`. Verified on real RG DS (`m1-run.log`):
+  - Zero-copy GBM surface `1280x480`, `EGL on GBM: 0 (ok)`, no CRTC restore errors.
+  - `Prisoner of Ice` (`schedutil`/`simple_ondemand`): **59–60/60 FPS, `skip=0`, `vdp1=30–61`** (**~0% overhead vs M0**, well under 2% target).
+  - Live touch verified across bottom panel (`panel=(3,350)`..`(601,213)`).
+  - `EXIT=0`.
 - [ ] **M2 — Core integration & lifecycle**: ALSA 48 kHz audio, controls, backup RAM, save states, multi-disc `.m3u`, sleep/resume (`SIGSTOP`/`SIGCONT`), `SIGTERM` flush (<5 s), `/data` layout.
 - [ ] **M3 — In-game touch dashboard**: 640×480 EasyPSP/EasyCast-style dashboard, ≥64 px targets, 2.4 s two-tap confirm, disc switch, Hardcore rules, light/dark themes.
 - [ ] **M4 — Peel-style library & per-game settings**: 4×2 grid, L/R tabs (All/Recent/Favorites), `.m3u` single entry, Play button, button-only and touch-only UX.

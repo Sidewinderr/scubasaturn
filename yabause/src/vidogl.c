@@ -4958,6 +4958,11 @@ static void Vdp2DrawRotation_in(RBGDrawInfo * rbg) {
 
 //////////////////////////////////////////////////////////////////////////////
 
+/* ScubaSaturn dual-panel base offset/size (0 = disabled / single-panel mode). */
+int g_scuba_panel_x = 0;
+int g_scuba_panel_w = 0;
+int g_scuba_panel_h = 0;
+
 static void SetSaturnResolution(int width, int height)
 {
   YglChangeResolution(width, height);
@@ -4969,7 +4974,7 @@ static void SetSaturnResolution(int width, int height)
     if (_Ygl->screen_width != 0 && _Ygl->screen_height != 0) {
       GlWidth = _Ygl->screen_width;
       GlHeight = _Ygl->screen_height;
-      _Ygl->originx = 0;
+      _Ygl->originx = g_scuba_panel_x;
       _Ygl->originy = 0;
 
       if (_Ygl->aspect_rate_mode != FULL) {

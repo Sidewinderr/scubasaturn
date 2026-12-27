@@ -4627,6 +4627,10 @@ void YglSetClearColor(float r, float g, float b)
    before the OSD and the swap. No buffer state is involved, so there is no flicker.
    Exceptions: TVMR&2 (rotation mode, e.g. Shienryu, where the rectangle is not a playfield),
    widths other than 320/352, and rectangles narrower than half the width. */
+extern int g_scuba_panel_x;
+extern int g_scuba_panel_w;
+extern int g_scuba_panel_h;
+
 static void EdgeBlack(int gw, int gh)
 {
   if (Vdp1Regs == NULL) return;
@@ -4667,6 +4671,10 @@ void YglRender(void)
 
   if ((Vdp2TvmdForRender() & 0x8000) == 0)
   {
+    if (g_scuba_panel_w > 0) {
+      glEnable(GL_SCISSOR_TEST);
+      glScissor(g_scuba_panel_x, 0, g_scuba_panel_w, g_scuba_panel_h);
+    }
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     goto render_finish;
@@ -4690,7 +4698,12 @@ void YglRender(void)
   glClearDepthf(0.0f);
   glDepthMask(GL_TRUE);
   glEnable(GL_DEPTH_TEST);
-  glDisable(GL_SCISSOR_TEST);
+  if (g_scuba_panel_w > 0 && _Ygl->targetfbo == _Ygl->default_fbo) {
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(g_scuba_panel_x, 0, g_scuba_panel_w, g_scuba_panel_h);
+  } else {
+    glDisable(GL_SCISSOR_TEST);
+  }
   /* Determine the color up front and clear only ONCE, unscissored (Mali tile fast clear),
      instead of a full black clear followed by a second, partly scissored clear with the
      actual background color. */
@@ -4931,7 +4944,12 @@ void YglRender(void)
   if (_Ygl->aamode == AA_FXAA)
   {
     glBindFramebuffer(GL_FRAMEBUFFER, _Ygl->default_fbo);
-    glDisable(GL_SCISSOR_TEST);
+    if (g_scuba_panel_w > 0) {
+      glEnable(GL_SCISSOR_TEST);
+      glScissor(g_scuba_panel_x, 0, g_scuba_panel_w, g_scuba_panel_h);
+    } else {
+      glDisable(GL_SCISSOR_TEST);
+    }
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
 
@@ -4945,7 +4963,12 @@ void YglRender(void)
   {
     glBindFramebuffer(GL_FRAMEBUFFER, _Ygl->default_fbo);
 
-    glDisable(GL_SCISSOR_TEST);
+    if (g_scuba_panel_w > 0) {
+      glEnable(GL_SCISSOR_TEST);
+      glScissor(g_scuba_panel_x, 0, g_scuba_panel_w, g_scuba_panel_h);
+    } else {
+      glDisable(GL_SCISSOR_TEST);
+    }
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
 
@@ -4958,7 +4981,12 @@ void YglRender(void)
   {
     glBindFramebuffer(GL_FRAMEBUFFER, _Ygl->default_fbo);
 
-    glDisable(GL_SCISSOR_TEST);
+    if (g_scuba_panel_w > 0) {
+      glEnable(GL_SCISSOR_TEST);
+      glScissor(g_scuba_panel_x, 0, g_scuba_panel_w, g_scuba_panel_h);
+    } else {
+      glDisable(GL_SCISSOR_TEST);
+    }
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
 
