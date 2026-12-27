@@ -23,8 +23,8 @@ if [[ ! -d "$SYSROOT/usr/include" || ! -d "$SYSROOT/usr/lib" ]]; then
 fi
 
 CPU_FLAGS="-O3 -mcpu=cortex-a55 -fno-strict-aliasing -D_GNU_SOURCE"
-INC_FLAGS="-I$SYSROOT/usr/include -I$SYSROOT/usr/include/SDL2 -I$SYSROOT/usr/include/libdrm"
-LINK_FLAGS="-Wl,--allow-multiple-definition -L$SYSROOT/usr/lib -L$SYSROOT/lib -Wl,-rpath-link,$SYSROOT/usr/lib:$SYSROOT/lib"
+INC_FLAGS="-I$SYSROOT/usr/include -I$SYSROOT/usr/include/SDL2 -I$SYSROOT/usr/include/libdrm -I$ROOT/yabause/src"
+LINK_FLAGS="-Wl,--allow-multiple-definition -Wl,--allow-shlib-undefined -L$SYSROOT/usr/lib -L$SYSROOT/lib -Wl,-rpath-link,$SYSROOT/usr/lib:$SYSROOT/lib"
 
 EXTRA_CMAKE_ARGS=()
 if [[ "${ENABLE_LTO:-0}" == "1" ]]; then
@@ -35,6 +35,12 @@ if [[ "${ENABLE_LTO:-0}" == "1" ]]; then
     -DCMAKE_RANLIB="$TC/bin/aarch64-buildroot-linux-gnu-gcc-ranlib"
   )
 fi
+
+export CC="$TC/bin/aarch64-buildroot-linux-gnu-gcc"
+export CXX="$TC/bin/aarch64-buildroot-linux-gnu-g++"
+export AR="$TC/bin/aarch64-buildroot-linux-gnu-gcc-ar"
+export RANLIB="$TC/bin/aarch64-buildroot-linux-gnu-gcc-ranlib"
+export CPATH="$SYSROOT/usr/include:$SYSROOT/usr/include/SDL2"
 
 mkdir -p "$BUILD_DIR"
 
@@ -55,6 +61,9 @@ PKG_CONFIG_SYSROOT_DIR="$SYSROOT" \
   -DYAB_WANT_DYNAREC_DEVMIYAX=ON \
   -DYAB_WANT_VULKAN=OFF \
   -DUSE_EGL=ON \
+  -DOPENGL_FOUND=TRUE \
+  -DOPENGL_gl_LIBRARY="$SYSROOT/usr/lib/libGLESv2.so" \
+  -DOPENGL_INCLUDE_DIR="$SYSROOT/usr/include" \
   -DCMAKE_C_FLAGS="$CPU_FLAGS $INC_FLAGS -Wno-implicit-function-declaration -Wno-incompatible-pointer-types -Wno-int-conversion" \
   -DCMAKE_CXX_FLAGS="$CPU_FLAGS $INC_FLAGS" \
   -DCMAKE_EXE_LINKER_FLAGS="$LINK_FLAGS" \

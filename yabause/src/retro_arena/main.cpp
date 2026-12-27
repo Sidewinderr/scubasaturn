@@ -672,6 +672,14 @@ int main(int argc, char** argv)
     printf("Fail to SDL_GL_CreateContext Bye! (%s)", SDL_GetError() );
     return -1;
   }
+  if (getenv("SCUBA_STATS")) {
+    fprintf(stderr, "[SCUBA] Window %dx%d\n", width, height);
+    fprintf(stderr, "[SCUBA] GL_VENDOR=%s\n", glGetString(GL_VENDOR));
+    fprintf(stderr, "[SCUBA] GL_RENDERER=%s\n", glGetString(GL_RENDERER));
+    fprintf(stderr, "[SCUBA] GL_VERSION=%s\n", glGetString(GL_VERSION));
+    fprintf(stderr, "[SCUBA] GL_SHADING_LANGUAGE_VERSION=%s\n", glGetString(GL_SHADING_LANGUAGE_VERSION));
+    fflush(stderr);
+  }
 
 
   inputmng->init(g_keymap_filename);

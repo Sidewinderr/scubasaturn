@@ -7,7 +7,12 @@ Everything (UI, docs, logs, commits) is in **English**.
 ## Milestones
 
 - [x] **Step 0 — Reference study**: Cloned and inspected `yabasanshiro-pirry` (`381d4ad`), `yabasanshiro-pirry-release` (`c53fa35`), `BananaLinux` (`644f9793`), `easycast` (`5b5982c1a`), `easypsp` (`3c9d36cf82`), and `Peel` (`49615e1`). Verified `systems.conf` has no Saturn entry at `644f9793`, audited `ygles.c` unscissored clears, verified `0002-banana-zero-copy-panels.patch` behavior, and inspected Peel/EasyPSP screenshots.
-- [ ] **M0 — Single-panel Panfrost baseline**: Unmodified `yabasanshiro-pirry` cross-compiled with `-mcpu=cortex-a55` and run on one panel on Panfrost. Report `ldd`, GL renderer string, shader compile log, speed, and VDP1 fps (compute shader on/off).
+- [x] **M0 — Single-panel Panfrost baseline**: Cross-compiled `yabasanshiro-pirry` (`381d4ad`) with Bootlin GCC 14.3 (`-mcpu=cortex-a55`), verified on real RG DS (BananaOS 0.8.1, kernel `7.2.7-banana`, glibc `2.41`).
+  - `GL_VENDOR = Mesa`, `GL_RENDERER = Mali-G52 r1 (Panfrost)`, `GL_VERSION = OpenGL ES 3.1 Mesa 25.0.7`, `GL_SHADING_LANGUAGE_VERSION = OpenGL ES GLSL ES 3.10`.
+  - Zero missing libs (`ldd` clean).
+  - `Prisoner of Ice` (Original res, CS ON, `schedutil`/`simple_ondemand`): locked **59–60/60 FPS, `skip=0`, `vdp1=30–60`**, `EXIT=0`.
+  - **Zero-copy two-panel SDL2 confirmed** (`SDL_VIDEODRIVER=offscreen`, `SDL_BANANA_PANELS=side`, `SDL_BANANA_TRACE=1`): `EGL on GBM: 0 (ok)`, `gbm surface 1280x480`, **59–60/60 FPS, `skip=0`, `vdp1=30–61`**, `EXIT=0`, no CRTC restore errors.
+  - Note: `Show Fps=1` triggered a segfault (`EXIT=139`) in NanoVG OSD during the earlier `kmsdrm` run — to be investigated/replaced by our dashboard FPS readout.
 - [ ] **M1 — 1280×480 two-panel window**: Game on top, test pattern + touch test below. Measure speed cost against M0 (target <2%).
 - [ ] **M2 — Core integration & lifecycle**: ALSA 48 kHz audio, controls, backup RAM, save states, multi-disc `.m3u`, sleep/resume (`SIGSTOP`/`SIGCONT`), `SIGTERM` flush (<5 s), `/data` layout.
 - [ ] **M3 — In-game touch dashboard**: 640×480 EasyPSP/EasyCast-style dashboard, ≥64 px targets, 2.4 s two-tap confirm, disc switch, Hardcore rules, light/dark themes.

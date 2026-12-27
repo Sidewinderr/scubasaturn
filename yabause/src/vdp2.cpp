@@ -1619,6 +1619,18 @@ static void FPSDisplay(void)
    {
       OSDPushMessage(OSDMSG_FPS, 1, "%02d/%02d FPS skip=%d vdp1=%02d", fps, yabsys.IsPal ? 50 : 60, show_skipped_frame, show_vdp1_frame);
    }
+   if (getenv("SCUBA_STATS")) {
+      static int s_last_sec = -1;
+      static int s_sec = 0;
+      if (s_last_sec != fpsframecount) {
+         s_last_sec = fpsframecount;
+         if ((s_sec++ % 60) == 0) {
+            fprintf(stderr, "[SCUBA_FPS] %02d/%02d FPS skip=%d vdp1=%02d\n",
+                    fps, yabsys.IsPal ? 50 : 60, show_skipped_frame, show_vdp1_frame);
+            fflush(stderr);
+         }
+      }
+   }
    //printf("\033[%d;%dH %02d/%02d FPS skip=%d vdp1=%02d \n", 0, 0, fps, yabsys.IsPal ? 50 : 60, show_skipped_frame, show_vdp1_frame);
 #else
   FILE * fp = NULL;
