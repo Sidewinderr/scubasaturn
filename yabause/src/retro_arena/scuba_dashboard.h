@@ -168,8 +168,8 @@ private:
         u_tex_ = glGetUniformLocation(prog_, "uTex");
         glGenTextures(1, &tex_);
         glBindTexture(GL_TEXTURE_2D, tex_);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels_.data());
@@ -382,7 +382,9 @@ public:
         return act;
     }
 
-    void draw_gl(int win_w, int win_h, int panel_x) {
+    void draw_gl(int win_w, int win_h, int panel_x, int panel_w = W, int panel_h = H) {
+        if (panel_w <= 0) panel_w = W;
+        if (panel_h <= 0) panel_h = H;
         double now = now_sec();
         poll_system(now);
 
@@ -412,9 +414,9 @@ public:
         glGetIntegerv(GL_VIEWPORT, prev_vp);
 
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        glViewport(panel_x, 0, W, H);
+        glViewport(panel_x, 0, panel_w, panel_h);
         glEnable(GL_SCISSOR_TEST);
-        glScissor(panel_x, 0, W, H);
+        glScissor(panel_x, 0, panel_w, panel_h);
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_STENCIL_TEST);
         glDisable(GL_BLEND);
@@ -482,8 +484,8 @@ private:
 
         glGenTextures(1, &tex_);
         glBindTexture(GL_TEXTURE_2D, tex_);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels_.data());

@@ -489,7 +489,7 @@ void YuiSwapBuffers(void)
     g_scuba_dash.target_fps = g_scuba_target_fps;
     g_scuba_dash.vdp1_fps = g_scuba_vdp1_fps;
     g_scuba_dash.hardcore = RA_HardcoreActive();
-    g_scuba_dash.draw_gl(g_scuba_win_w, g_scuba_win_h, dash_x);
+    g_scuba_dash.draw_gl(g_scuba_win_w, g_scuba_win_h, dash_x, g_scuba_panel_w, g_scuba_panel_h);
     if (g_scuba_fps_overlay.enabled) {
       g_scuba_fps_overlay.draw_gl(g_scuba_panel_x, g_scuba_panel_h, g_scuba_emu_fps, g_scuba_target_fps, g_scuba_vdp1_fps);
     }
@@ -1479,8 +1479,8 @@ int main(int argc, char** argv)
         int comp_x = (g_scuba_panel_x == 0) ? g_scuba_panel_w : 0;
         if (g_scuba_menu.open && g_scuba_panel_w > 0 && fx >= g_scuba_panel_x && fx < g_scuba_panel_x + g_scuba_panel_w) {
           if (e.type == SDL_FINGERDOWN) {
-            int mx = fx - g_scuba_panel_x;
-            int my = fy;
+            int mx = ((fx - g_scuba_panel_x) * 640) / g_scuba_panel_w;
+            int my = (fy * 480) / (g_scuba_panel_h > 0 ? g_scuba_panel_h : 480);
             if (handle_menu_action(g_scuba_menu.on_touch(true, mx, my))) {
               RA_Shutdown();
               YabauseDeInit();
@@ -1491,8 +1491,8 @@ int main(int argc, char** argv)
           continue;
         }
         if (g_scuba_panel_w > 0 && fx >= comp_x && fx < comp_x + g_scuba_panel_w) {
-          int lx = fx - comp_x;
-          int ly = fy;
+          int lx = ((fx - comp_x) * 640) / g_scuba_panel_w;
+          int ly = (fy * 480) / (g_scuba_panel_h > 0 ? g_scuba_panel_h : 480);
           g_scuba_touch_x.store(lx);
           g_scuba_touch_y.store(ly);
           g_scuba_touch_down.store(e.type != SDL_FINGERUP ? 1 : 0);
@@ -1563,7 +1563,7 @@ int main(int argc, char** argv)
         menu->drawAll();
         if (g_scuba_panel_w > 0) {
           int dash_x = (g_scuba_panel_x == 0) ? g_scuba_panel_w : 0;
-          g_scuba_dash.draw_gl(g_scuba_win_w, g_scuba_win_h, dash_x);
+          g_scuba_dash.draw_gl(g_scuba_win_w, g_scuba_win_h, dash_x, g_scuba_panel_w, g_scuba_panel_h);
         }
         SDL_GL_SwapWindow(wnd);
       }else{
@@ -1612,9 +1612,9 @@ int main(int argc, char** argv)
           SDL_GL_MakeCurrent(wnd, glc);
           int dash_x = (g_scuba_panel_x == 0) ? g_scuba_panel_w : 0;
           if (g_scuba_menu.open) {
-            g_scuba_menu.draw_gl(g_scuba_win_w, g_scuba_win_h, g_scuba_panel_x);
+            g_scuba_menu.draw_gl(g_scuba_win_w, g_scuba_win_h, g_scuba_panel_x, g_scuba_panel_w, g_scuba_panel_h);
           }
-          g_scuba_dash.draw_gl(g_scuba_win_w, g_scuba_win_h, dash_x);
+          g_scuba_dash.draw_gl(g_scuba_win_w, g_scuba_win_h, dash_x, g_scuba_panel_w, g_scuba_panel_h);
           SDL_GL_SwapWindow(wnd);
           SDL_GL_MakeCurrent(wnd, nullptr);
           VdpResume();

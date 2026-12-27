@@ -254,6 +254,8 @@ class DualLibrary:
         )
         mk = api(self.sdl, "SDL_CreateRenderer", P, P, I, c.c_uint32)
         self.r = mk(win, -1, 1) or mk(win, -1, 0)
+        api(self.sdl, "SDL_RenderSetLogicalSize", I, P, I, I)(self.r, 1280, 480)
+        self.pw, self.h = 640, 480
         open_font = api(self.ttf, "TTF_OpenFont", P, c.c_char_p, I)
         self.f_title = open_font(FONT_PATH, 24)
         self.f_med = open_font(FONT_PATH, 18)
