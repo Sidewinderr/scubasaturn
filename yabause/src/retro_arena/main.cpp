@@ -390,6 +390,8 @@ static void ScubaSaveOverrides() {
   fprintf(f, "sfx_vol=%d\n", g_scuba_menu.sfx_vol);
   fprintf(f, "dsp=%d\n", g_scsp_dsp_off == 0 ? 1 : 0);
   fprintf(f, "layout_preset=%d\n", g_scuba_joy.layout_preset);
+  fprintf(f, "compute_shader=%d\n", g_scuba_menu.compute_shader ? 1 : 0);
+  fprintf(f, "language=%d\n", g_scuba_menu.sys_lang);
   fclose(f);
 }
 
@@ -431,6 +433,11 @@ static void ScubaSyncMenuState() {
   g_scuba_menu.aspect = g_keep_aspect_rate;
   g_scuba_menu.resolution = g_resolution_mode;
   g_scuba_menu.layout_preset = g_scuba_joy.layout_preset;
+  {
+    Preference pr(cdpath);
+    g_scuba_menu.compute_shader = pr.getBool("Use compute shader", true);
+    g_scuba_menu.sys_lang = pr.getIntGlobal("system language", 0);
+  }
   g_scuba_menu.disc_total = std::max(1, (int)g_scuba_discs.size());
   ScubaRefreshMenuCheats();
 }
@@ -1094,6 +1101,17 @@ int main(int argc, char** argv)
           g_scuba_joy.layout_preset = g_scuba_menu.layout_preset;
         } else if (mid == scuba::MA_INTERLACE_HALF) {
           g_interlace_half_menu = g_scuba_menu.interlace_half ? 1 : 0;
+        } else if (mid == scuba::MA_COMPUTE_SHADER) {
+          Preference pr(cdpath);
+          pr.setBool("Use compute shader", g_scuba_menu.compute_shader);
+          g_scuba_dash.show_notice("Restart game for compute shader", 2.4);
+        } else if (mid == scuba::MA_SYS_LANG) {
+          Preference pr(cdpath);
+          pr.setIntGlobal("system language", g_scuba_menu.sys_lang);
+          g_scuba_dash.show_notice("Restart game for language", 2.4);
+        } else if (mid == scuba::MA_OPEN_TRAY) {
+          Cs2ForceOpenTray();
+          g_scuba_dash.show_notice("CD Tray opened", 2.0);
         } else if (mid == scuba::MA_CHEAT_ALL_OFF) {
           int count = 0;
           cheatlist_struct *list = CheatGetList(&count);

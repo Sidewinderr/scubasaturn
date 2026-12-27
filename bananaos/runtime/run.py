@@ -261,6 +261,7 @@ class DualLibrary:
         self.ts_x, self.ts_y = 320, 240
         self.ts_down = False
         self.ts_prev_down = False
+        self.set_page = 0
         touch_bus = os.environ.get("BANANA_TOUCH", "fe5e0000.i2c")
         for p in sorted(Path("/sys/class/input").glob("event*/device")):
             try:
@@ -385,6 +386,7 @@ class DualLibrary:
             ("Sound DSP (Reverb)", "On" if self.settings.get("dsp", True) else "Off", "dsp"),
             ("CD Music Volume", f"{self.settings.get('cd_vol', 100)}%", "cd_vol"),
             ("SFX Volume", f"{self.settings.get('sfx_vol', 100)}%", "sfx_vol"),
+            ("Button Layout", "Classic Arc" if int(self.settings.get("layout_preset", 0)) == 1 else "RG DS Default", "layout_preset"),
             ("System Language", LANGS[int(self.settings.get("language", 0)) % len(LANGS)], "language"),
             ("BIOS Mode", bios_state, "use_bios"),
             ("Download Missing Covers", "Run", "dl_covers"),
@@ -495,18 +497,41 @@ class DualLibrary:
         self.draw_text(self.f_sm, "B: Exit   X: Settings   L2: Cheats   Y: Favorite", ox + 116, self.h - 28, pal["dim"])
 
     def draw_settings(self, ox: int, pal: dict) -> None:
-        self.rect(ox + 16, 14, self.pw - 32, 42, pal["card"])
-        self.draw_text(self.f_title, "Settings", ox + 30, 21, pal["ink"])
-        self.draw_text(self.f_sm, "Tap or A/L/R   |   B: Back", ox + 404, 27, pal["dim"])
-
         rows = self.settings_rows()
-        y0, rh = 66, 27
-        for i, (label, val, _key) in enumerate(rows):
+        per_page = 7
+        total_pages = (len(rows) + per_page - 1) // per_page
+        self.set_page = self.set_sel // per_page
+
+        self.rect(ox + 16, 12, self.pw - 32, 46, pal["card"])
+        self.draw_text(self.f_title, f"Settings ({self.set_page + 1}/{total_pages})", ox + 30, 19, pal["ink"])
+        self.rect(ox + self.pw - 122, 18, 96, 34, pal["bg"])
+        self.rect(ox + self.pw - 122, 18, 96, 34, pal["border"], fill=False)
+        self.draw_text(self.f_sm, "B: BACK", ox + self.pw - 102, 26, pal["ink"])
+
+        y0, rh = 68, 49
+        start = self.set_page * per_page
+        for vis in range(per_page):
+            i = start + vis
+            if i >= len(rows):
+                break
+            label, val, _key = rows[i]
             sel = (i == self.set_sel)
-            ry = y0 + i * rh
-            self.rect(ox + 18, ry, self.pw - 36, rh - 2, pal["accent"] if sel else pal["card"])
-            self.draw_text(self.f_sm, label, ox + 32, ry + 4, pal["accent_ink"] if sel else pal["ink"])
-            self.draw_text(self.f_sm, val, ox + self.pw - 110, ry + 4, pal["accent_ink"] if sel else pal["accent"])
+            ry = y0 + vis * rh
+            pressed = self.ts_down and (y0 + vis * rh <= self.ts_y < y0 + (vis + 1) * rh)
+            bg = pal["accent"] if (sel or pressed) else pal["card"]
+            fg = pal["accent_ink"] if (sel or pressed) else pal["ink"]
+            vfg = pal["accent_ink"] if (sel or pressed) else pal["accent"]
+            self.rect(ox + 18, ry, self.pw - 36, rh - 5, bg)
+            self.draw_text(self.f_med, label, ox + 32, ry + 11, fg)
+            self.draw_text(self.f_med, val, ox + self.pw - 150, ry + 11, vfg)
+
+        # Page navigation buttons (thumb-friendly 48px height)
+        self.rect(ox + 18, 418, 290, 48, pal["card"])
+        self.rect(ox + 18, 418, 290, 48, pal["border"], fill=False)
+        self.draw_text(self.f_med, "<  PREV PAGE", ox + 96, 431, pal["ink"] if self.set_page > 0 else pal["dim"])
+        self.rect(ox + 332, 418, 290, 48, pal["card"])
+        self.rect(ox + 332, 418, 290, 48, pal["border"], fill=False)
+        self.draw_text(self.f_med, "NEXT PAGE  >", ox + 408, 431, pal["ink"] if self.set_page + 1 < total_pages else pal["dim"])
 
     def draw_cheats(self, ox: int, pal: dict, games: list) -> None:
         self.rect(ox + 16, 14, self.pw - 32, 42, pal["card"])
@@ -554,6 +579,8 @@ class DualLibrary:
             self.settings["cd_vol"] = max(0, min(150, int(self.settings.get("cd_vol", 100)) + direction * 25))
         elif key == "sfx_vol":
             self.settings["sfx_vol"] = max(0, min(150, int(self.settings.get("sfx_vol", 100)) + direction * 25))
+        elif key == "layout_preset":
+            self.settings["layout_preset"] = 1 if int(self.settings.get("layout_preset", 0)) == 0 else 0
         elif key == "language":
             self.settings["language"] = (int(self.settings.get("language", 0)) + direction) % len(LANGS)
         elif key == "dl_covers":
@@ -652,8 +679,19 @@ class DualLibrary:
                 self.view = 0
                 return
             rows = self.settings_rows()
-            idx = (py - 66) // 27
-            if 0 <= idx < len(rows):
+            per_page = 7
+            total_pages = (len(rows) + per_page - 1) // per_page
+            if py >= 416:
+                if px < 320 and self.set_page > 0:
+                    self.set_page -= 1
+                    self.set_sel = self.set_page * per_page
+                elif px >= 320 and self.set_page + 1 < total_pages:
+                    self.set_page += 1
+                    self.set_sel = self.set_page * per_page
+                return
+            vis = (py - 68) // 49
+            idx = self.set_page * per_page + vis
+            if 0 <= vis < per_page and 0 <= idx < len(rows):
                 self.set_sel = idx
                 self.adjust_setting(1)
             return
@@ -744,9 +782,9 @@ def merge_overrides(settings: dict) -> None:
                 continue
             k, v = line.split("=", 1)
             k, v = k.strip(), v.strip()
-            if k in ("swap", "frame_skip", "fps_overlay", "interlace_half", "dsp"):
+            if k in ("swap", "frame_skip", "fps_overlay", "interlace_half", "dsp", "compute_shader"):
                 settings[k] = (v == "1")
-            elif k in ("aspect", "resolution", "cd_vol", "sfx_vol", "layout_preset"):
+            elif k in ("aspect", "resolution", "cd_vol", "sfx_vol", "layout_preset", "language"):
                 settings[k] = int(v)
             elif k == "theme" and v in ("light", "dark", "auto"):
                 settings[k] = v
@@ -805,6 +843,11 @@ def main() -> int:
             else:
                 env.pop("SCUBA_FPS_OVERLAY", None)
             env["SCUBA_LAYOUT"] = str(int(settings.get("layout_preset", 0)))
+            cv = boxart.cover_path(rom_stem)
+            if cv.is_file():
+                env["SCUBA_COVER"] = str(cv)
+            else:
+                env.pop("SCUBA_COVER", None)
             th = settings.get("theme", "auto")
             if th in ("light", "dark"):
                 env["SCUBA_THEME"] = th

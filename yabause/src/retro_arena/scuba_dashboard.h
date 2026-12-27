@@ -18,6 +18,14 @@
 #include <vector>
 #include "scuba_font.h"
 
+#define STB_IMAGE_STATIC
+#ifndef STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_IMPLEMENTATION
+#endif
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#include "../nanovg/stb_image.h"
+
 extern "C" void YglInvalidateProgramCache(void);
 
 namespace scuba {
@@ -128,6 +136,8 @@ public:
 
 private:
     std::vector<uint32_t> pixels_;
+    std::vector<uint32_t> cover_px_;
+    int cover_w_ = 0, cover_h_ = 0;
     bool dirty_ = true;
     int last_fps_ = -1, last_tgt_ = -1, last_vdp1_ = -1;
     GLuint prog_ = 0, tex_ = 0;
@@ -222,6 +232,36 @@ public:
         start_time = now_sec();
         dirty_ = true;
         poll_system(start_time);
+        const char *cv = getenv("SCUBA_COVER");
+        if (cv && *cv) load_cover(cv);
+    }
+
+    void load_cover(const char *path) {
+        cover_w_ = 0; cover_h_ = 0; cover_px_.clear();
+        if (!path || !*path) return;
+        int w = 0, h = 0, ch = 0;
+        unsigned char *data = stbi_load(path, &w, &h, &ch, 4);
+        if (!data || w <= 0 || h <= 0) {
+            if (data) stbi_image_free(data);
+            return;
+        }
+        // Fit inside 248 x 128 preserving aspect ratio (nearest/area downsample once)
+        const int max_w = 248, max_h = 128;
+        float s = std::min((float)max_w / (float)w, (float)max_h / (float)h);
+        int dw = std::max(1, (int)(w * s));
+        int dh = std::max(1, (int)(h * s));
+        cover_w_ = dw; cover_h_ = dh;
+        cover_px_.resize((size_t)dw * (size_t)dh);
+        for (int y = 0; y < dh; ++y) {
+            int sy = std::min(h - 1, (y * h) / dh);
+            for (int x = 0; x < dw; ++x) {
+                int sx = std::min(w - 1, (x * w) / dw);
+                unsigned char *p = data + ((size_t)sy * (size_t)w + (size_t)sx) * 4;
+                cover_px_[(size_t)y * (size_t)dw + (size_t)x] = RGBA(p[0], p[1], p[2], p[3]);
+            }
+        }
+        stbi_image_free(data);
+        dirty_ = true;
     }
 
     void mark_dirty() { dirty_ = true; }
@@ -402,6 +442,8 @@ public:
 
 private:
     std::vector<uint32_t> pixels_;
+    std::vector<uint32_t> cover_px_;
+    int cover_w_ = 0, cover_h_ = 0;
     bool dirty_ = true;
     int last_fps_ = -1, last_vdp1_ = -1, last_slot_ = -1, last_disc_ = -1, last_ff_mode_ = -1, last_cht_ = -1;
     bool last_paused_ = false, last_ff_ = false, last_mute_ = false, last_hc_ = false, last_theme_ = false;
@@ -508,9 +550,20 @@ private:
             f.draw_centered(pixels_.data(), W, H, 320, 120, pb, 16, cheats_active > 0 ? t.warn : t.accent);
         }
 
-        FillRoundRect(pixels_.data(), W, H, 196, 156, 248, 120, 10, t.badgeBg);
-        f.draw_centered(pixels_.data(), W, H, 320, 206, "ScubaSaturn", 26, t.ink);
-        f.draw_centered(pixels_.data(), W, H, 320, 242, "Panfrost GLES 3.1  |  Zero-Copy", 13, t.dim);
+        if (cover_w_ > 0 && cover_h_ > 0 && !cover_px_.empty()) {
+            int ox = 320 - cover_w_ / 2;
+            int oy = 216 - cover_h_ / 2;
+            DrawCard(pixels_.data(), W, H, ox - 3, oy - 3, cover_w_ + 6, cover_h_ + 6, 8, t.border, t.badgeBg, 2);
+            for (int y = 0; y < cover_h_; ++y) {
+                int dy = oy + y;
+                if (dy < 0 || dy >= H) continue;
+                memcpy(pixels_.data() + (size_t)dy * W + ox, cover_px_.data() + (size_t)y * cover_w_, (size_t)cover_w_ * sizeof(uint32_t));
+            }
+        } else {
+            FillRoundRect(pixels_.data(), W, H, 196, 156, 248, 120, 10, t.badgeBg);
+            f.draw_centered(pixels_.data(), W, H, 320, 206, "ScubaSaturn", 26, t.ink);
+            f.draw_centered(pixels_.data(), W, H, 320, 242, "Panfrost GLES 3.1  |  Zero-Copy", 13, t.dim);
+        }
 
         char db[32];
         snprintf(db, sizeof(db), "Disc %d / %d", disc_idx + 1, disc_total);

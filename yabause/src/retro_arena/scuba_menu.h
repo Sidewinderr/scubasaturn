@@ -47,6 +47,10 @@ enum MenuAction {
     MA_LAYOUT = 17,
     MA_CHEAT_TOGGLE = 18,
     MA_CHEAT_ALL_OFF = 19,
+    MA_COMPUTE_SHADER = 20,
+    MA_SYS_LANG = 21,
+    MA_OPEN_TRAY = 22,
+    MA_BIOS_MODE = 23,
 };
 
 struct CheatEntry {
@@ -73,6 +77,9 @@ public:
     bool frame_skip = false;
     bool fps_overlay = false;
     bool interlace_half = false;
+    bool compute_shader = true;
+    int sys_lang = 0; // 0=English, 1=Deutsch, 2=Francais, 3=Espanol, 4=Italiano, 5=Japanese
+    bool use_bios = false;
     int cd_vol = 100;
     int sfx_vol = 100;
     bool dsp_on = true;
@@ -130,8 +137,8 @@ public:
         switch (view) {
             case MV_MAIN:     return 10;
             case MV_CHEATS:   return 1 + (int)cheats.size(); // row 0 = ALL OFF
-            case MV_VIDEO:    return 7;
-            case MV_AUDIO:    return 5;
+            case MV_VIDEO:    return 8;
+            case MV_AUDIO:    return 7;
             case MV_CONTROLS: return 2; // row 0 = Layout, row 1 = Back
             case MV_SYSTEM:   return 1; // Back
             default:          return 1;
@@ -217,7 +224,8 @@ public:
                 case 3: frame_skip = !frame_skip; return MA_FRAMESKIP;
                 case 4: fps_overlay = !fps_overlay; return MA_FPS_OVERLAY;
                 case 5: interlace_half = !interlace_half; return MA_INTERLACE_HALF;
-                case 6: light_theme = !light_theme; return MA_THEME;
+                case 6: compute_shader = !compute_shader; return MA_COMPUTE_SHADER;
+                case 7: light_theme = !light_theme; return MA_THEME;
             }
         }
         if (view == MV_AUDIO) {
@@ -227,6 +235,8 @@ public:
                 case 2: dsp_on = !dsp_on; return MA_DSP;
                 case 3: muted = !muted; return MA_MUTE;
                 case 4: return MA_FF_CYCLE;
+                case 5: sys_lang = (sys_lang + dir + 6) % 6; return MA_SYS_LANG;
+                case 6: return MA_OPEN_TRAY;
             }
         }
         if (view == MV_CONTROLS) {
@@ -401,20 +411,22 @@ private:
             }
         } else if (view == MV_VIDEO) {
             render_header("VIDEO", "Video & Display", t);
-            const char *labels[7] = {
+            const char *labels[8] = {
                 "Game Screen", "Aspect / Fit", "Internal Resolution",
-                "Frame Skip", "FPS / Speed Overlay", "Half-Height BG", "Theme"
+                "Frame Skip", "FPS / Speed Overlay", "Half-Height BG",
+                "Compute Shader", "Theme"
             };
-            const char *vals[7] = {
+            const char *vals[8] = {
                 swapped ? "Bottom" : "Top",
                 aspect == 0 ? "4:3" : "Stretch",
                 resolution == 3 ? "Original" : "2x (restart)",
                 frame_skip ? "On" : "Off",
                 fps_overlay ? "On" : "Off",
                 interlace_half ? "On" : "Off",
+                compute_shader ? "On (restart)" : "Off (restart)",
                 light_theme ? "Light" : "Dark",
             };
-            for (int i = 0; i < 7; ++i) {
+            for (int i = 0; i < 8; ++i) {
                 draw_row(20, 68 + i * 42, W - 40, 37, labels[i], vals[i], i == selected, false, t);
             }
         } else if (view == MV_AUDIO) {
@@ -423,11 +435,13 @@ private:
             snprintf(vcd, sizeof(vcd), "%d%%", cd_vol);
             snprintf(vsfx, sizeof(vsfx), "%d%%", sfx_vol);
             const char *ff_str = ff_mode == 1 ? "2x" : ff_mode == 2 ? "3x" : ff_mode == 3 ? "Max" : "Off";
-            const char *labels[5] = {
-                "CD Music Volume", "SFX Volume", "Sound DSP (Reverb)", "Mute Audio", "Fast Forward"
+            static const char *kLangs[6] = { "English", "Deutsch", "Francais", "Espanol", "Italiano", "Japanese" };
+            const char *labels[7] = {
+                "CD Music Volume", "SFX Volume", "Sound DSP (Reverb)", "Mute Audio",
+                "Fast Forward", "Saturn System Language", "Open CD Tray"
             };
-            const char *vals[5] = { vcd, vsfx, dsp_on ? "On" : "Off", muted ? "On" : "Off", ff_str };
-            for (int i = 0; i < 5; ++i) {
+            const char *vals[7] = { vcd, vsfx, dsp_on ? "On" : "Off", muted ? "On" : "Off", ff_str, kLangs[sys_lang % 6], "Eject" };
+            for (int i = 0; i < 7; ++i) {
                 draw_row(20, 68 + i * 42, W - 40, 37, labels[i], vals[i], i == selected, false, t);
             }
         } else if (view == MV_CONTROLS) {
