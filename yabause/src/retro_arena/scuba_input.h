@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 extern "C" {
@@ -66,9 +67,17 @@ public:
             snprintf(dev_path, sizeof(dev_path), "/dev/input/event%d", i);
             int fd = ::open(dev_path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
             if (fd < 0) continue;
+            struct input_absinfo ax{}, ay{};
+            if (ioctl(fd, EVIOCGABS(ABS_X), &ax) == 0 && ax.maximum > ax.minimum) {
+                ax_min_ = ax.minimum; ax_max_ = ax.maximum;
+            }
+            if (ioctl(fd, EVIOCGABS(ABS_Y), &ay) == 0 && ay.maximum > ay.minimum) {
+                ay_min_ = ay.minimum; ay_max_ = ay.maximum;
+            }
             fd_ = fd;
             if (getenv("SCUBA_STATS")) {
-                fprintf(stderr, "[SCUBA_EV] Opened %s (%s)\n", dev_path, phys);
+                fprintf(stderr, "[SCUBA_EV] Opened %s (%s) ax=[%d..%d] ay=[%d..%d]\n",
+                        dev_path, phys, ax_min_, ax_max_, ay_min_, ay_max_);
                 fflush(stderr);
             }
             return;
@@ -96,6 +105,43 @@ public:
                 if (n < 0 && errno == EINTR) continue;
                 if (n == 0 || (n < 0 && errno != EAGAIN)) close();
                 break;
+            }
+            if (ev.type == EV_ABS && (ev.code == ABS_X || ev.code == ABS_Y)) {
+                PerPad_struct *pad = (PerPad_struct *)g_pad1_extern;
+                if (ev.code == ABS_X) {
+                    float cx = 0.5f * (ax_min_ + ax_max_);
+                    float half = 0.5f * (ax_max_ - ax_min_);
+                    float nx = (half > 1.0f) ? ((float)ev.value - cx) / half : 0.0f;
+                    bool want_l = (nx < -0.35f);
+                    bool want_r = (nx >  0.35f);
+                    if (want_l != stick_l_) {
+                        stick_l_ = want_l;
+                        if (menu_open) { if (want_l && menu_key_out) *menu_key_out = BTN_DPAD_LEFT; }
+                        else if (pad) { (stick_l_ || dpad_l_) ? PerPadLeftPressed(pad) : PerPadLeftReleased(pad); }
+                    }
+                    if (want_r != stick_r_) {
+                        stick_r_ = want_r;
+                        if (menu_open) { if (want_r && menu_key_out) *menu_key_out = BTN_DPAD_RIGHT; }
+                        else if (pad) { (stick_r_ || dpad_r_) ? PerPadRightPressed(pad) : PerPadRightReleased(pad); }
+                    }
+                } else {
+                    float cy = 0.5f * (ay_min_ + ay_max_);
+                    float half = 0.5f * (ay_max_ - ay_min_);
+                    float ny = (half > 1.0f) ? ((float)ev.value - cy) / half : 0.0f;
+                    bool want_u = (ny < -0.35f);
+                    bool want_d = (ny >  0.35f);
+                    if (want_u != stick_u_) {
+                        stick_u_ = want_u;
+                        if (menu_open) { if (want_u && menu_key_out) *menu_key_out = BTN_DPAD_UP; }
+                        else if (pad) { (stick_u_ || dpad_u_) ? PerPadUpPressed(pad) : PerPadUpReleased(pad); }
+                    }
+                    if (want_d != stick_d_) {
+                        stick_d_ = want_d;
+                        if (menu_open) { if (want_d && menu_key_out) *menu_key_out = BTN_DPAD_DOWN; }
+                        else if (pad) { (stick_d_ || dpad_d_) ? PerPadDownPressed(pad) : PerPadDownReleased(pad); }
+                    }
+                }
+                continue;
             }
             if (ev.type != EV_KEY || ev.value == 2) continue;
             bool down = (ev.value == 1);
@@ -150,10 +196,10 @@ public:
                     case BTN_TL2:        down ? PerPadLTriggerPressed(pad) : PerPadLTriggerReleased(pad); break;
                     case BTN_TR2:        down ? PerPadRTriggerPressed(pad) : PerPadRTriggerReleased(pad); break;
                     case BTN_START:      down ? PerPadStartPressed(pad) : PerPadStartReleased(pad); break;
-                    case BTN_DPAD_UP:    down ? PerPadUpPressed(pad) : PerPadUpReleased(pad); break;
-                    case BTN_DPAD_DOWN:  down ? PerPadDownPressed(pad) : PerPadDownReleased(pad); break;
-                    case BTN_DPAD_LEFT:  down ? PerPadLeftPressed(pad) : PerPadLeftReleased(pad); break;
-                    case BTN_DPAD_RIGHT: down ? PerPadRightPressed(pad) : PerPadRightReleased(pad); break;
+                    case BTN_DPAD_UP:    dpad_u_ = down; (dpad_u_ || stick_u_) ? PerPadUpPressed(pad) : PerPadUpReleased(pad); break;
+                    case BTN_DPAD_DOWN:  dpad_d_ = down; (dpad_d_ || stick_d_) ? PerPadDownPressed(pad) : PerPadDownReleased(pad); break;
+                    case BTN_DPAD_LEFT:  dpad_l_ = down; (dpad_l_ || stick_l_) ? PerPadLeftPressed(pad) : PerPadLeftReleased(pad); break;
+                    case BTN_DPAD_RIGHT: dpad_r_ = down; (dpad_r_ || stick_r_) ? PerPadRightPressed(pad) : PerPadRightReleased(pad); break;
                     default: break;
                 }
             } else {
@@ -169,10 +215,10 @@ public:
                     case BTN_TL2:        down ? PerPadLTriggerPressed(pad) : PerPadLTriggerReleased(pad); break;
                     case BTN_TR2:        down ? PerPadRTriggerPressed(pad) : PerPadRTriggerReleased(pad); break;
                     case BTN_START:      down ? PerPadStartPressed(pad) : PerPadStartReleased(pad); break;
-                    case BTN_DPAD_UP:    down ? PerPadUpPressed(pad) : PerPadUpReleased(pad); break;
-                    case BTN_DPAD_DOWN:  down ? PerPadDownPressed(pad) : PerPadDownReleased(pad); break;
-                    case BTN_DPAD_LEFT:  down ? PerPadLeftPressed(pad) : PerPadLeftReleased(pad); break;
-                    case BTN_DPAD_RIGHT: down ? PerPadRightPressed(pad) : PerPadRightReleased(pad); break;
+                    case BTN_DPAD_UP:    dpad_u_ = down; (dpad_u_ || stick_u_) ? PerPadUpPressed(pad) : PerPadUpReleased(pad); break;
+                    case BTN_DPAD_DOWN:  dpad_d_ = down; (dpad_d_ || stick_d_) ? PerPadDownPressed(pad) : PerPadDownReleased(pad); break;
+                    case BTN_DPAD_LEFT:  dpad_l_ = down; (dpad_l_ || stick_l_) ? PerPadLeftPressed(pad) : PerPadLeftReleased(pad); break;
+                    case BTN_DPAD_RIGHT: dpad_r_ = down; (dpad_r_ || stick_r_) ? PerPadRightPressed(pad) : PerPadRightReleased(pad); break;
                     default: break;
                 }
             }
@@ -185,4 +231,8 @@ public:
 private:
     int fd_ = -1;
     bool select_held_ = false;
+    int ax_min_ = -32768, ax_max_ = 32767;
+    int ay_min_ = -32768, ay_max_ = 32767;
+    bool dpad_u_ = false, dpad_d_ = false, dpad_l_ = false, dpad_r_ = false;
+    bool stick_u_ = false, stick_d_ = false, stick_l_ = false, stick_r_ = false;
 };

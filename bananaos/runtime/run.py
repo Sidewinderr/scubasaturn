@@ -251,11 +251,27 @@ class DualLibrary:
         self.f_sm = open_font(FONT_PATH, 14)
 
         self.ev_fd = None
+        self.ax_min, self.ax_max = -32768, 32767
+        self.ay_min, self.ay_max = -32768, 32767
+        self.stick_u = self.stick_d = self.stick_l = self.stick_r = False
         for p in sorted(Path("/sys/class/input").glob("event*/device/phys")):
             try:
                 if "rocknix-singleadc-joypad" in p.read_text():
                     ev_name = p.parent.parent.name
-                    self.ev_fd = os.open(f"/dev/input/{ev_name}", os.O_RDONLY | os.O_NONBLOCK)
+                    fd = os.open(f"/dev/input/{ev_name}", os.O_RDONLY | os.O_NONBLOCK)
+                    buf = bytearray(24)
+                    try:
+                        fcntl.ioctl(fd, (2 << 30) | (24 << 16) | (ord("E") << 8) | (0x40 + 0x00), buf)
+                        _v, mn, mx = struct.unpack_from("iii", buf, 0)
+                        if mx > mn:
+                            self.ax_min, self.ax_max = mn, mx
+                        fcntl.ioctl(fd, (2 << 30) | (24 << 16) | (ord("E") << 8) | (0x40 + 0x01), buf)
+                        _v, mn, mx = struct.unpack_from("iii", buf, 0)
+                        if mx > mn:
+                            self.ay_min, self.ay_max = mn, mx
+                    except OSError:
+                        pass
+                    self.ev_fd = fd
                     break
             except OSError:
                 pass
@@ -974,6 +990,28 @@ class DualLibrary:
                         _sec, _usec, etype, code, val = struct.unpack_from("qqHHi", data, off)
                         if etype == 1 and val in (0, 1):
                             self.handle_key(code, val == 1)
+                        elif etype == 3 and code == 0x00:  # ABS_X -> D-left/right
+                            cx = 0.5 * (self.ax_min + self.ax_max)
+                            half = 0.5 * (self.ax_max - self.ax_min)
+                            nx = (val - cx) / half if half > 1.0 else 0.0
+                            wl, wr = (nx < -0.45), (nx > 0.45)
+                            if wl != self.stick_l:
+                                self.stick_l = wl
+                                self.handle_key(546, wl)
+                            if wr != self.stick_r:
+                                self.stick_r = wr
+                                self.handle_key(547, wr)
+                        elif etype == 3 and code == 0x01:  # ABS_Y -> D-up/down
+                            cy = 0.5 * (self.ay_min + self.ay_max)
+                            half = 0.5 * (self.ay_max - self.ay_min)
+                            ny = (val - cy) / half if half > 1.0 else 0.0
+                            wu, wd = (ny < -0.45), (ny > 0.45)
+                            if wu != self.stick_u:
+                                self.stick_u = wu
+                                self.handle_key(544, wu)
+                            if wd != self.stick_d:
+                                self.stick_d = wd
+                                self.handle_key(545, wd)
                 if self.ts_fd in ready:
                     data = os.read(self.ts_fd, 4096)
                     for off in range(0, len(data) - 23, 24):
