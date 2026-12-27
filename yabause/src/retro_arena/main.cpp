@@ -31,9 +31,45 @@ extern "C" {
   extern int g_scuba_panel_h;
 }
 #include <atomic>
+#include <signal.h>
+#include <stdio.h>
+#include "scuba_input.h"
+static ScubaJoypad g_scuba_joy;
 static std::atomic<int> g_scuba_touch_down(0);
 static std::atomic<int> g_scuba_touch_x(320);
 static std::atomic<int> g_scuba_touch_y(240);
+static volatile sig_atomic_t g_scuba_terminate = 0;
+
+static void ScubaSignalHandler(int sig)
+{
+  (void)sig;
+  g_scuba_terminate = 1;
+}
+
+static void ScubaAdjustBrightness(int delta_pct)
+{
+  const char *bl = (g_scuba_panel_x != 0)
+      ? "/sys/class/backlight/backlight0"
+      : "/sys/class/backlight/backlight1";
+  char max_path[128], cur_path[128];
+  snprintf(max_path, sizeof(max_path), "%s/max_brightness", bl);
+  snprintf(cur_path, sizeof(cur_path), "%s/brightness", bl);
+  int max_b = 0, cur_b = 0;
+  FILE *f = fopen(max_path, "r");
+  if (!f || fscanf(f, "%d", &max_b) != 1) { if (f) fclose(f); return; }
+  fclose(f);
+  f = fopen(cur_path, "r");
+  if (!f || fscanf(f, "%d", &cur_b) != 1) { if (f) fclose(f); return; }
+  fclose(f);
+  if (max_b <= 0) return;
+  int step = (max_b * delta_pct) / 100;
+  if (step == 0) step = delta_pct > 0 ? 1 : -1;
+  int next_b = cur_b + step;
+  if (next_b < 1) next_b = 1;
+  if (next_b > max_b) next_b = max_b;
+  f = fopen(cur_path, "w");
+  if (f) { fprintf(f, "%d\n", next_b); fclose(f); }
+}
 #include <exception>
 #include <functional>
 #include <string>
@@ -745,6 +781,14 @@ int main(int argc, char** argv)
 
 
   inputmng->init(g_keymap_filename);
+  SDL_JoystickEventState(SDL_ENABLE);
+  if (getenv("SCUBA_STATS")) {
+    fprintf(stderr, "[SCUBA] SDL_NumJoysticks=%d\n", SDL_NumJoysticks());
+    for (int i = 0; i < SDL_NumJoysticks(); i++) {
+      fprintf(stderr, "[SCUBA] Joy[%d]=%s\n", i, SDL_JoystickNameForIndex(i));
+    }
+    fflush(stderr);
+  }
   menu = new MenuScreen(wnd,width,height, g_keymap_filename, cdpath);
   menu->setConfigFile(g_keymap_filename);  
   menu->setCurrentGamePath(cdpath);
@@ -817,13 +861,67 @@ int main(int argc, char** argv)
   //  LOG("sched_setscheduler");
   //}
   //setpriority( PRIO_PROCESS, 0, -8);
+  signal(SIGTERM, ScubaSignalHandler);
+  signal(SIGINT, ScubaSignalHandler);
+
   int frame_cont = 0;
   int event_count = 0;
+  bool scuba_select_held = false;
   while(true) {
+    if (g_scuba_terminate) {
+      if (getenv("SCUBA_STATS")) {
+        fprintf(stderr, "[SCUBA] SIGTERM received, flushing backup RAM and exiting...\n");
+        fflush(stderr);
+      }
+      RA_Shutdown();
+      YabauseDeInit();
+      GlCleanShutdown();
+      return 0;
+    }
+    {
+      int act = g_scuba_joy.poll(getenv("SCUBA_STATS") != nullptr);
+      if (act & 2) {
+        RA_Shutdown();
+        YabauseDeInit();
+        GlCleanShutdown();
+        return 0;
+      }
+      if (act & 1) { SDL_Event m = {}; m.type = evToggleMenu; SDL_PushEvent(&m); }
+      if (act & 4) ScubaAdjustBrightness(+10);
+      if (act & 8) ScubaAdjustBrightness(-10);
+    }
     SDL_Event e;
     event_count = 0;
     while(SDL_PollEvent(&e)) {
       event_count++;
+      if (e.type == SDL_JOYBUTTONDOWN || e.type == SDL_JOYBUTTONUP) {
+        bool down = (e.type == SDL_JOYBUTTONDOWN);
+        int btn = e.jbutton.button;
+        if (getenv("SCUBA_STATS")) {
+          fprintf(stderr, "[SCUBA_BTN] btn=%d down=%d\n", btn, down ? 1 : 0);
+          fflush(stderr);
+        }
+        if (btn == 8) { /* Select */
+          scuba_select_held = down;
+        } else if (down && btn == 9 && scuba_select_held) { /* Select + Start: always quit */
+          SDL_Event q = {}; q.type = SDL_QUIT; SDL_PushEvent(&q);
+          continue;
+        } else if (down && btn == 10) { /* F / BTN_MODE */
+          if (scuba_select_held) {
+            SDL_Event q = {}; q.type = SDL_QUIT; SDL_PushEvent(&q);
+            continue;
+          } else {
+            SDL_Event m = {}; m.type = evToggleMenu; SDL_PushEvent(&m);
+            continue;
+          }
+        } else if (down && scuba_select_held && btn == 13) { /* Select + Up */
+          ScubaAdjustBrightness(+10);
+          continue;
+        } else if (down && scuba_select_held && btn == 14) { /* Select + Down */
+          ScubaAdjustBrightness(-10);
+          continue;
+        }
+      }
       if(e.type == SDL_QUIT){
         /* Only clear and swap when the main thread owns the GL context (menu open).
            Otherwise the render thread holds it and touching EGL from here can crash on exit. */

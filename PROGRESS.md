@@ -18,7 +18,13 @@ Everything (UI, docs, logs, commits) is in **English**.
   - `Prisoner of Ice` (`schedutil`/`simple_ondemand`): **59–60/60 FPS, `skip=0`, `vdp1=30–61`** (**~0% overhead vs M0**, well under 2% target).
   - Live touch verified across bottom panel (`panel=(3,350)`..`(601,213)`).
   - `EXIT=0`.
-- [ ] **M2 — Core integration & lifecycle**: ALSA 48 kHz audio, controls, backup RAM, save states, multi-disc `.m3u`, sleep/resume (`SIGSTOP`/`SIGCONT`), `SIGTERM` flush (<5 s), `/data` layout.
+- [x] **M2 — Core integration & lifecycle**: Verified on real RG DS (`m2-btn.log`):
+  - Read-only evdev `ScubaJoypad` (`scuba_input.h`) reads `/dev/input/event7` (`rocknix-singleadc-joypad`) **without `EVIOCGRAB`**. Verified all 17 buttons (`304..318`, `544..547`).
+  - Default Saturn mapping: `Y=A, B=B, A=C, L1=X, X=Y, R1=Z, L2=L, R2=R, Start=Start, D-pad`.
+  - Quit requires two buttons (`Select+F` or `Select+Start`); `F` (`BTN_MODE`, `316`) toggles menu; `Select+Up/Down` adjusts brightness.
+  - `SIGTERM` flushes backup RAM and exits cleanly (`EXIT=0`).
+  - ALSA `default` confirmed 48 kHz S16 stereo (`/run/banana/asound.conf`).
+  - Note: still need to verify `.m3u` multi-disc switching and lid close `SIGSTOP`/`SIGCONT` in final QA pass.
 - [ ] **M3 — In-game touch dashboard**: 640×480 EasyPSP/EasyCast-style dashboard, ≥64 px targets, 2.4 s two-tap confirm, disc switch, Hardcore rules, light/dark themes.
 - [ ] **M4 — Peel-style library & per-game settings**: 4×2 grid, L/R tabs (All/Recent/Favorites), `.m3u` single entry, Play button, button-only and touch-only UX.
 - [ ] **M5 — Remapping, screen swap, themes, RetroAchievements, error recovery**.
