@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/scubasaturn-logo.png" width="320" alt="ScubaSaturn Logo"/>
+</p>
+
 # ScubaSaturn
 
 A dual-screen **Sega Saturn** emulator app for the **Anbernic RG DS running BananaOS (Linux, Panfrost GLES 3.1)**, ported from [`pirrypirrypirry/yabasanshiro-pirry`](https://github.com/pirrypirrypirry/yabasanshiro-pirry) (GPL-2.0-or-later).
