@@ -20,7 +20,38 @@ extern void *g_pad1_extern;
 
 class ScubaJoypad {
 public:
+    // 0 = RG DS Default (Y=A, B=B, A=C, L1=X, X=Y, R1=Z, L2=L, R2=R)
+    // 1 = Classic Arc   (X=A, Y=B, B=C, L1=X, A=Y, R1=Z, L2=L, R2=R)
+    int layout_preset = 0;
+
+    // Last button event for live Controller Test view
+    int last_code = -1;
+    bool last_down = false;
+
     ~ScubaJoypad() { close(); }
+
+    static const char *button_name(int code) {
+        switch (code) {
+            case BTN_SOUTH:      return "B";
+            case BTN_EAST:       return "A";
+            case BTN_NORTH:      return "X";
+            case BTN_WEST:       return "Y";
+            case BTN_TL:         return "L1";
+            case BTN_TR:         return "R1";
+            case BTN_TL2:        return "L2";
+            case BTN_TR2:        return "R2";
+            case BTN_SELECT:     return "SELECT";
+            case BTN_START:      return "START";
+            case BTN_MODE:       return "F / MODE";
+            case BTN_THUMBL:     return "L3";
+            case BTN_THUMBR:     return "R3";
+            case BTN_DPAD_UP:    return "D-UP";
+            case BTN_DPAD_DOWN:  return "D-DOWN";
+            case BTN_DPAD_LEFT:  return "D-LEFT";
+            case BTN_DPAD_RIGHT: return "D-RIGHT";
+            default:             return "OTHER";
+        }
+    }
 
     void open_device() {
         if (fd_ >= 0) return;
@@ -68,6 +99,9 @@ public:
             }
             if (ev.type != EV_KEY || ev.value == 2) continue;
             bool down = (ev.value == 1);
+            last_code = (int)ev.code;
+            last_down = down;
+
             if (log_events) {
                 fprintf(stderr, "[SCUBA_EVKEY] code=%u down=%d\n", ev.code, down ? 1 : 0);
                 fflush(stderr);
@@ -103,25 +137,44 @@ public:
                 continue;
             }
 
-            // Default Saturn mapping on RG DS:
-            // Y=A, B=B, A=C, L1=X, X=Y, R1=Z, L2=L, R2=R, Start=Start, D-pad
             PerPad_struct *pad = (PerPad_struct *)g_pad1_extern;
             if (!pad) continue;
-            switch (ev.code) {
-                case BTN_WEST:       down ? PerPadAPressed(pad) : PerPadAReleased(pad); break; // Y
-                case BTN_SOUTH:      down ? PerPadBPressed(pad) : PerPadBReleased(pad); break; // B
-                case BTN_EAST:       down ? PerPadCPressed(pad) : PerPadCReleased(pad); break; // A
-                case BTN_TL:         down ? PerPadXPressed(pad) : PerPadXReleased(pad); break; // L1
-                case BTN_NORTH:      down ? PerPadYPressed(pad) : PerPadYReleased(pad); break; // X
-                case BTN_TR:         down ? PerPadZPressed(pad) : PerPadZReleased(pad); break; // R1
-                case BTN_TL2:        down ? PerPadLTriggerPressed(pad) : PerPadLTriggerReleased(pad); break; // L2
-                case BTN_TR2:        down ? PerPadRTriggerPressed(pad) : PerPadRTriggerReleased(pad); break; // R2
-                case BTN_START:      down ? PerPadStartPressed(pad) : PerPadStartReleased(pad); break;
-                case BTN_DPAD_UP:    down ? PerPadUpPressed(pad) : PerPadUpReleased(pad); break;
-                case BTN_DPAD_DOWN:  down ? PerPadDownPressed(pad) : PerPadDownReleased(pad); break;
-                case BTN_DPAD_LEFT:  down ? PerPadLeftPressed(pad) : PerPadLeftReleased(pad); break;
-                case BTN_DPAD_RIGHT: down ? PerPadRightPressed(pad) : PerPadRightReleased(pad); break;
-                default: break;
+            if (layout_preset == 1) {
+                switch (ev.code) {
+                    case BTN_NORTH:      down ? PerPadAPressed(pad) : PerPadAReleased(pad); break; // X
+                    case BTN_WEST:       down ? PerPadBPressed(pad) : PerPadBReleased(pad); break; // Y
+                    case BTN_SOUTH:      down ? PerPadCPressed(pad) : PerPadCReleased(pad); break; // B
+                    case BTN_TL:         down ? PerPadXPressed(pad) : PerPadXReleased(pad); break; // L1
+                    case BTN_EAST:       down ? PerPadYPressed(pad) : PerPadYReleased(pad); break; // A
+                    case BTN_TR:         down ? PerPadZPressed(pad) : PerPadZReleased(pad); break; // R1
+                    case BTN_TL2:        down ? PerPadLTriggerPressed(pad) : PerPadLTriggerReleased(pad); break;
+                    case BTN_TR2:        down ? PerPadRTriggerPressed(pad) : PerPadRTriggerReleased(pad); break;
+                    case BTN_START:      down ? PerPadStartPressed(pad) : PerPadStartReleased(pad); break;
+                    case BTN_DPAD_UP:    down ? PerPadUpPressed(pad) : PerPadUpReleased(pad); break;
+                    case BTN_DPAD_DOWN:  down ? PerPadDownPressed(pad) : PerPadDownReleased(pad); break;
+                    case BTN_DPAD_LEFT:  down ? PerPadLeftPressed(pad) : PerPadLeftReleased(pad); break;
+                    case BTN_DPAD_RIGHT: down ? PerPadRightPressed(pad) : PerPadRightReleased(pad); break;
+                    default: break;
+                }
+            } else {
+                // Default Saturn mapping on RG DS:
+                // Y=A, B=B, A=C, L1=X, X=Y, R1=Z, L2=L, R2=R, Start=Start, D-pad
+                switch (ev.code) {
+                    case BTN_WEST:       down ? PerPadAPressed(pad) : PerPadAReleased(pad); break; // Y
+                    case BTN_SOUTH:      down ? PerPadBPressed(pad) : PerPadBReleased(pad); break; // B
+                    case BTN_EAST:       down ? PerPadCPressed(pad) : PerPadCReleased(pad); break; // A
+                    case BTN_TL:         down ? PerPadXPressed(pad) : PerPadXReleased(pad); break; // L1
+                    case BTN_NORTH:      down ? PerPadYPressed(pad) : PerPadYReleased(pad); break; // X
+                    case BTN_TR:         down ? PerPadZPressed(pad) : PerPadZReleased(pad); break; // R1
+                    case BTN_TL2:        down ? PerPadLTriggerPressed(pad) : PerPadLTriggerReleased(pad); break;
+                    case BTN_TR2:        down ? PerPadRTriggerPressed(pad) : PerPadRTriggerReleased(pad); break;
+                    case BTN_START:      down ? PerPadStartPressed(pad) : PerPadStartReleased(pad); break;
+                    case BTN_DPAD_UP:    down ? PerPadUpPressed(pad) : PerPadUpReleased(pad); break;
+                    case BTN_DPAD_DOWN:  down ? PerPadDownPressed(pad) : PerPadDownReleased(pad); break;
+                    case BTN_DPAD_LEFT:  down ? PerPadLeftPressed(pad) : PerPadLeftReleased(pad); break;
+                    case BTN_DPAD_RIGHT: down ? PerPadRightPressed(pad) : PerPadRightReleased(pad); break;
+                    default: break;
+                }
             }
         }
         return actions;

@@ -9,6 +9,7 @@ BIOS:  /data/bios/saturn_bios.bin (optional; HLE works for most titles)
 """
 import ctypes as c
 import datetime
+import fcntl
 import json
 import os
 import select
@@ -253,6 +254,41 @@ class DualLibrary:
             except OSError:
                 pass
 
+        # Read-only evdev bottom touchscreen for direct library touch
+        self.ts_fd = None
+        self.ts_min_x, self.ts_max_x = 0, 640
+        self.ts_min_y, self.ts_max_y = 0, 480
+        self.ts_x, self.ts_y = 320, 240
+        self.ts_down = False
+        self.ts_prev_down = False
+        touch_bus = os.environ.get("BANANA_TOUCH", "fe5e0000.i2c")
+        for p in sorted(Path("/sys/class/input").glob("event*/device")):
+            try:
+                rp = os.path.realpath(str(p))
+                if touch_bus not in rp:
+                    continue
+                ev_name = p.parent.name
+                fd = os.open(f"/dev/input/{ev_name}", os.O_RDONLY | os.O_NONBLOCK)
+                # EVIOCGABS(code) = _IOR('E', 0x40 + code, struct input_absinfo[24 bytes])
+                EVIOCGABS_MT_X = (2 << 30) | (24 << 16) | (ord("E") << 8) | (0x40 + 0x35)
+                EVIOCGABS_MT_Y = (2 << 30) | (24 << 16) | (ord("E") << 8) | (0x40 + 0x36)
+                buf = bytearray(24)
+                try:
+                    fcntl.ioctl(fd, EVIOCGABS_MT_X, buf)
+                    _val, mn, mx = struct.unpack_from("iii", buf, 0)
+                    if mx > mn:
+                        self.ts_min_x, self.ts_max_x = mn, mx
+                    fcntl.ioctl(fd, EVIOCGABS_MT_Y, buf)
+                    _val, mn, mx = struct.unpack_from("iii", buf, 0)
+                    if mx > mn:
+                        self.ts_min_y, self.ts_max_y = mn, mx
+                except OSError:
+                    pass
+                self.ts_fd = fd
+                break
+            except OSError:
+                pass
+
         # Download missing cover art in the background (never stalls UI)
         boxart.download_all_missing_async(games, on_done=lambda n: setattr(self, "cover_dirty", n > 0))
 
@@ -339,6 +375,9 @@ class DualLibrary:
         bios_state = "Auto" if self.settings.get("use_bios", False) else "HLE"
         return [
             ("Game Screen", "Bottom" if self.settings.get("swap", False) else "Top", "swap"),
+            ("Aspect / Fit", "Stretch" if int(self.settings.get("aspect", 0)) else "4:3", "aspect"),
+            ("Internal Resolution", "2x" if int(self.settings.get("resolution", 3)) == 1 else "Original", "resolution"),
+            ("FPS / Speed Overlay", "On" if self.settings.get("fps_overlay", False) else "Off", "fps_overlay"),
             ("Theme", self.settings.get("theme", "auto").capitalize(), "theme"),
             ("Compute Shader", "On" if self.settings.get("compute_shader", True) else "Off", "compute_shader"),
             ("Half-Height BG", "On" if self.settings.get("interlace_half", False) else "Off", "interlace_half"),
@@ -458,16 +497,16 @@ class DualLibrary:
     def draw_settings(self, ox: int, pal: dict) -> None:
         self.rect(ox + 16, 14, self.pw - 32, 42, pal["card"])
         self.draw_text(self.f_title, "Settings", ox + 30, 21, pal["ink"])
-        self.draw_text(self.f_sm, "A / L / R: Change    B: Back", ox + 390, 27, pal["dim"])
+        self.draw_text(self.f_sm, "Tap or A/L/R   |   B: Back", ox + 404, 27, pal["dim"])
 
         rows = self.settings_rows()
-        y0, rh = 66, 31
+        y0, rh = 66, 27
         for i, (label, val, _key) in enumerate(rows):
             sel = (i == self.set_sel)
             ry = y0 + i * rh
-            self.rect(ox + 18, ry, self.pw - 36, rh - 3, pal["accent"] if sel else pal["card"])
-            self.draw_text(self.f_sm, label, ox + 32, ry + 6, pal["accent_ink"] if sel else pal["ink"])
-            self.draw_text(self.f_sm, val, ox + self.pw - 110, ry + 6, pal["accent_ink"] if sel else pal["accent"])
+            self.rect(ox + 18, ry, self.pw - 36, rh - 2, pal["accent"] if sel else pal["card"])
+            self.draw_text(self.f_sm, label, ox + 32, ry + 4, pal["accent_ink"] if sel else pal["ink"])
+            self.draw_text(self.f_sm, val, ox + self.pw - 110, ry + 4, pal["accent_ink"] if sel else pal["accent"])
 
     def draw_cheats(self, ox: int, pal: dict, games: list) -> None:
         self.rect(ox + 16, 14, self.pw - 32, 42, pal["card"])
@@ -499,6 +538,12 @@ class DualLibrary:
         _lbl, _val, key = rows[self.set_sel]
         if key == "swap":
             self.settings["swap"] = not self.settings.get("swap", False)
+        elif key == "aspect":
+            self.settings["aspect"] = 0 if int(self.settings.get("aspect", 0)) else 1
+        elif key == "resolution":
+            self.settings["resolution"] = 1 if int(self.settings.get("resolution", 3)) == 3 else 3
+        elif key == "fps_overlay":
+            self.settings["fps_overlay"] = not self.settings.get("fps_overlay", False)
         elif key == "theme":
             order = ["auto", "dark", "light"]
             cur = self.settings.get("theme", "auto")
@@ -600,22 +645,90 @@ class DualLibrary:
         elif code == 304:  # B = Exit app
             self.running = False
 
+    def handle_touch_tap(self, px: int, py: int) -> None:
+        games = self.visible_games()
+        if self.view == 1:  # Settings
+            if py < 60:
+                self.view = 0
+                return
+            rows = self.settings_rows()
+            idx = (py - 66) // 27
+            if 0 <= idx < len(rows):
+                self.set_sel = idx
+                self.adjust_setting(1)
+            return
+
+        if self.view == 2:  # Cheats
+            if py < 60:
+                self.view = 0
+                return
+            start = max(0, self.cht_sel - 8)
+            vis = (py - 66) // 34
+            idx = start + vis
+            total = 2 + len(self.cht_items)
+            if 0 <= idx < total:
+                self.cht_sel = idx
+                self.handle_key(305, True)
+            return
+
+        # Library details view (bottom panel 640x480)
+        if 18 <= py <= 58:
+            for ti in range(3):
+                bx = 120 + ti * 138
+                if bx <= px <= bx + 130:
+                    self.tab = ti
+                    self.sel = 0
+                    return
+        if 228 <= py <= 290:
+            if 16 <= px <= 312:
+                self.view = 1
+                return
+            if 328 <= px <= 624 and games:
+                self.load_game_cheats(games[self.sel]["name"])
+                self.view = 2
+                return
+        if 312 <= py <= 386 and 16 <= px <= 624 and games:
+            self.chosen = games[self.sel]["path"]
+            self.running = False
+
     def run(self):
         ev = c.create_string_buffer(64)
         while self.running:
             self.draw()
             while self.poll_ev(ev):
                 pass
-            if self.ev_fd is not None and select.select([self.ev_fd], [], [], 0.08)[0]:
-                data = os.read(self.ev_fd, 4096)
-                for off in range(0, len(data) - 23, 24):
-                    _sec, _usec, etype, code, val = struct.unpack_from("qqHHi", data, off)
-                    if etype == 1 and val in (0, 1):
-                        self.handle_key(code, val == 1)
+            fds = [fd for fd in (self.ev_fd, self.ts_fd) if fd is not None]
+            if fds:
+                ready, _, _ = select.select(fds, [], [], 0.06)
+                if self.ev_fd in ready:
+                    data = os.read(self.ev_fd, 4096)
+                    for off in range(0, len(data) - 23, 24):
+                        _sec, _usec, etype, code, val = struct.unpack_from("qqHHi", data, off)
+                        if etype == 1 and val in (0, 1):
+                            self.handle_key(code, val == 1)
+                if self.ts_fd in ready:
+                    data = os.read(self.ts_fd, 4096)
+                    for off in range(0, len(data) - 23, 24):
+                        _sec, _usec, etype, code, val = struct.unpack_from("qqHHi", data, off)
+                        if etype == 3:  # EV_ABS
+                            if code in (0x35, 0x00) and self.ts_max_x > self.ts_min_x:
+                                self.ts_x = max(0, min(639, (val - self.ts_min_x) * 640 // (self.ts_max_x - self.ts_min_x)))
+                            elif code in (0x36, 0x01) and self.ts_max_y > self.ts_min_y:
+                                self.ts_y = max(0, min(479, (val - self.ts_min_y) * 480 // (self.ts_max_y - self.ts_min_y)))
+                            elif code == 0x39:  # ABS_MT_TRACKING_ID
+                                self.ts_down = (val >= 0)
+                        elif etype == 1 and code == 330:  # BTN_TOUCH
+                            self.ts_down = (val != 0)
+                        elif etype == 0 and code == 0:  # SYN_REPORT
+                            if self.ts_prev_down and not self.ts_down:
+                                self.handle_touch_tap(self.ts_x, self.ts_y)
+                            self.ts_prev_down = self.ts_down
             else:
                 time.sleep(0.03)
         if self.ev_fd is not None:
             os.close(self.ev_fd)
+        if self.ts_fd is not None:
+            os.close(self.ts_fd)
         self.quit_ttf()
         self.quit_sdl()
         return self.chosen
@@ -666,6 +779,10 @@ def main() -> int:
                 env["SCUBA_SWAP"] = "1"
             else:
                 env.pop("SCUBA_SWAP", None)
+            if settings.get("fps_overlay", False):
+                env["SCUBA_FPS_OVERLAY"] = "1"
+            else:
+                env.pop("SCUBA_FPS_OVERLAY", None)
             th = settings.get("theme", "auto")
             if th in ("light", "dark"):
                 env["SCUBA_THEME"] = th
