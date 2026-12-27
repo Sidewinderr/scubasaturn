@@ -441,7 +441,7 @@ class DualLibrary:
             ("BIOS Mode", bios_state, "use_bios"),
             ("Controller Test", "Open", "ctrl_test"),
             ("System Info", "Open", "sys_info"),
-            ("Check for Updates", "Busy..." if self.update_busy else "GitHub", "update"),
+            ("Check for Updates", "Busy..." if self.update_busy else (self.update_status[:18] if self.update_status else "GitHub"), "update"),
             ("Download Missing Covers", "Run", "dl_covers"),
             ("Reset Settings to Default", "Run", "reset"),
         ]
@@ -595,9 +595,11 @@ class DualLibrary:
             vfg = pal["accent_ink"] if (sel or pressed) else pal["accent"]
             self.rect(ox + 18, ry, self.pw - 36, rh - 5, bg)
             self.draw_text(self.f_med, label, ox + 32, ry + 11, fg)
-            self.draw_text(self.f_med, val, ox + self.pw - 150, ry + 11, vfg)
+            self.draw_text(self.f_med, val, ox + self.pw - 180, ry + 11, vfg, 160)
 
         # Page navigation buttons (thumb-friendly 48px height)
+        if self.update_status:
+            self.draw_text(self.f_sm, self.update_status, ox + 22, 400, pal["ring"], self.pw - 44)
         self.rect(ox + 18, 418, 290, 48, pal["card"])
         self.rect(ox + 18, 418, 290, 48, pal["border"], fill=False)
         self.draw_text(self.f_med, "<  PREV PAGE", ox + 96, 431, pal["ink"] if self.set_page > 0 else pal["dim"])
