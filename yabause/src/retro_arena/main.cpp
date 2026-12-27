@@ -450,21 +450,38 @@ static void ScubaMaybeUnmute() {
 
 void YuiSwapBuffers(void)
 {
-  static double s_last_present = 0.0;
+  static std::atomic<int64_t> s_last_present_ns(0);
+  static int64_t s_ff_log_ns = 0;
+  static int s_ff_swaps = 0;
   int ff = g_scuba_ff_mode.load();
   if (ff > 0) {
-    /* Time-pace presents to ~60 Hz wall-clock (16 ms) while emulation runs
-       uncapped: never freezes on static scenes and never wastes vblank waits. */
+    /* Time-pace presents to ~60 Hz wall-clock while emulation runs uncapped.
+       Call glFlush() on skipped presents so Panfrost drains queued draws and
+       never stalls on static scenes or CD-wait loops. */
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    double now = ts.tv_sec + ts.tv_nsec * 1e-9;
-    double min_dt = (ff == 1) ? 0.016 : (ff == 2) ? 0.020 : 0.025;
-    if (s_last_present > 0.0 && (now - s_last_present) < min_dt) {
+    int64_t now_ns = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+    int64_t min_dt_ns = (ff == 1) ? 16000000LL : (ff == 2) ? 20000000LL : 25000000LL;
+    int64_t prev_ns = s_last_present_ns.load();
+    if (prev_ns > 0 && (now_ns - prev_ns) < min_dt_ns && now_ns >= prev_ns) {
+      glFlush();
       return;
     }
-    s_last_present = now;
+    s_last_present_ns.store(now_ns);
+    s_ff_swaps++;
+    if (getenv("SCUBA_STATS")) {
+      if (s_ff_log_ns == 0) s_ff_log_ns = now_ns;
+      else if (now_ns - s_ff_log_ns >= 1000000000LL) {
+        fprintf(stderr, "[SCUBA_FF_SWAP] mode=%d swaps=%d/s\n", ff, s_ff_swaps);
+        fflush(stderr);
+        s_ff_swaps = 0;
+        s_ff_log_ns = now_ns;
+      }
+    }
   } else {
-    s_last_present = 0.0;
+    s_last_present_ns.store(0);
+    s_ff_log_ns = 0;
+    s_ff_swaps = 0;
   }
   if (g_scuba_panel_w > 0) {
     int dash_x = (g_scuba_panel_x == 0) ? g_scuba_panel_w : 0;
