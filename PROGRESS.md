@@ -1,44 +1,32 @@
 # ScubaSaturn Progress
 
-Dual-screen Sega Saturn emulator for the Anbernic RG DS running BananaOS (Linux, Panfrost GLES 3.1), based on `yabasanshiro-pirry` (`381d4ad`).
+## Branch
+- `main`: `d3b2c32` (baseline pre-TTF/cheats-UI)
+- `wip/post-m4-ttf-cheats-touch`: active development branch
 
-Everything (UI, docs, logs, commits) is in **English**.
+## Completed Milestones & Features
+- **M0:** Unmodified source cross-compiled (`-O3 -mcpu=cortex-a55`) running on Panfrost GLES 3.1 (`Mali-G52 r1`, Mesa 25.0.7), 59–60/60 FPS (`skip=0`, `vdp1=30–61`).
+- **M1:** Zero-copy 1280×480 dual-panel SDL (`offscreen`, `SDL_BANANA_PANELS=side`), panel-isolated `vidogl.c` / `ygles.c` scissor fixes.
+- **M2:** Read-only evdev `ScubaJoypad` (`rocknix-singleadc-joypad`, never `EVIOCGRAB`), hotkeys (`F`, `Select+Start`, `Select+R2`, `Select+Up/Down`), ALSA 48 kHz S16 stereo, `SIGTERM` backup RAM flush.
+- **M3:** Crash-proof CPU RGBA8888 640×480 dashboard (replaces NanoVG which segfaults on Mesa 25.0.7 Panfrost).
+- **M4:** Peel-style dual-screen Python library (`bananaos/runtime/run.py`), multi-disc `.m3u` listing fix, background `boxart.py` (2,540 indexed) and `cheats.py` (192 indexed).
+- **Section A (A1–A6):**
+  - Branch + commits (`073c847`, `e119388`).
+  - Single-source settings sync (`scuba_overrides.conf` merged back into `scubasaturn.json`; verified on RG DS in `run-20261227-164717.log`).
+  - UTF-8 / Latin-1 / Latin Extended-A anti-aliased Inter TTF font (`scuba_font.h`, `STBTT_STATIC`) with hollow-box fallback for unsupported codepoints.
+  - `InGameMenu::on_touch()` wired in `main.cpp`.
+  - Fast forward root cause documented (`BP_GBM_Present()` / `bp_wait_flips()` 60 Hz wait; `run-20261227-161656.log` proof: `59/60 → 111/60 → 59/60 FPS`).
+  - Fully reproducible single-command `scripts/build.sh` (auto host `bin2c` + `libpng16` link patch).
+- **Section B & C1:**
+  - Dashboard `CHEATS` button + cached cover art (`stb_image.h`, `SCUBA_COVER`) + CPU-drawn `FpsOverlay`.
+  - In-game menu `Compute Shader`, `Saturn System Language`, `Open CD Tray`.
+  - `run.py` direct bottom touchscreen support, 49 px paginated Settings with pressed highlight, `Controller Test`, `System Info`.
+  - `cheats.py` + `run.py` filter (`ALL / ON / OFF`), pagination, `list_all_local()`, and on-screen Action Replay hex keypad (`+ AR CODE`).
+  - Left analog stick (`ABS_X`/`ABS_Y`) mapped to D-pad with configurable deadzone in both game and library.
+  - Auto-save on exit / auto-load on start, crash error screen with exit code & log tail, save slot count (`5/10/20`), performance profile, RAM cartridge select (`4mb/1mb/none`), play time tracking, sort order.
+- **M6 (Packaging & Docs):** English `README.md`, `PROGRESS.md`, `dist/scubasaturn-0.1.0-aarch64.tar.gz` + `.sha256`.
 
-## Milestones
-
-- [x] **Step 0 — Reference study**: Cloned and inspected `yabasanshiro-pirry` (`381d4ad`), `yabasanshiro-pirry-release` (`c53fa35`), `BananaLinux` (`644f9793`), `easycast` (`5b5982c1a`), `easypsp` (`3c9d36cf82`), and `Peel` (`49615e1`). Verified `systems.conf` has no Saturn entry at `644f9793`, audited `ygles.c` unscissored clears, verified `0002-banana-zero-copy-panels.patch` behavior, and inspected Peel/EasyPSP screenshots.
-- [x] **M0 — Single-panel Panfrost baseline**: Cross-compiled `yabasanshiro-pirry` (`381d4ad`) with Bootlin GCC 14.3 (`-mcpu=cortex-a55`), verified on real RG DS (BananaOS 0.8.1, kernel `7.2.7-banana`, glibc `2.41`).
-  - `GL_VENDOR = Mesa`, `GL_RENDERER = Mali-G52 r1 (Panfrost)`, `GL_VERSION = OpenGL ES 3.1 Mesa 25.0.7`, `GL_SHADING_LANGUAGE_VERSION = OpenGL ES GLSL ES 3.10`.
-  - Zero missing libs (`ldd` clean).
-  - `Prisoner of Ice` (Original res, CS ON, `schedutil`/`simple_ondemand`): locked **59–60/60 FPS, `skip=0`, `vdp1=30–60`**, `EXIT=0`.
-  - **Zero-copy two-panel SDL2 confirmed** (`SDL_VIDEODRIVER=offscreen`, `SDL_BANANA_PANELS=side`, `SDL_BANANA_TRACE=1`): `EGL on GBM: 0 (ok)`, `gbm surface 1280x480`, **59–60/60 FPS, `skip=0`, `vdp1=30–61`**, `EXIT=0`, no CRTC restore errors.
-  - Note: `Show Fps=1` triggered a segfault (`EXIT=139`) in NanoVG OSD during the earlier `kmsdrm` run — to be investigated/replaced by our dashboard FPS readout.
-- [x] **M1 — 1280×480 two-panel window**: Game isolated on top panel `(0,0,640x480)` via `g_scuba_panel_x/w/h` in `vidogl.c` and scissored clears in `ygles.c`; companion test pattern + live touch marker rendered on bottom panel `(640,0,640x480)`. Verified on real RG DS (`m1-run.log`):
-  - Zero-copy GBM surface `1280x480`, `EGL on GBM: 0 (ok)`, no CRTC restore errors.
-  - `Prisoner of Ice` (`schedutil`/`simple_ondemand`): **59–60/60 FPS, `skip=0`, `vdp1=30–61`** (**~0% overhead vs M0**, well under 2% target).
-  - Live touch verified across bottom panel (`panel=(3,350)`..`(601,213)`).
-  - `EXIT=0`.
-- [x] **M2 — Core integration & lifecycle**: Verified on real RG DS (`m2-btn.log`):
-  - Read-only evdev `ScubaJoypad` (`scuba_input.h`) reads `/dev/input/event7` (`rocknix-singleadc-joypad`) **without `EVIOCGRAB`**. Verified all 17 buttons (`304..318`, `544..547`).
-  - Default Saturn mapping: `Y=A, B=B, A=C, L1=X, X=Y, R1=Z, L2=L, R2=R, Start=Start, D-pad`.
-  - Quit requires two buttons (`Select+F` or `Select+Start`); `F` (`BTN_MODE`, `316`) toggles menu; `Select+Up/Down` adjusts brightness.
-  - `SIGTERM` flushes backup RAM and exits cleanly (`EXIT=0`).
-  - ALSA `default` confirmed 48 kHz S16 stereo (`/run/banana/asound.conf`).
-  - Note: still need to verify `.m3u` multi-disc switching and lid close `SIGSTOP`/`SIGCONT` in final QA pass.
-- [x] **M3 — In-game touch dashboard**: Implemented crash-proof CPU RGBA8888 640×480 dashboard (`scuba_dashboard.h`, EasyPSP/EasyCast-style, English, light/dark themes synced with `/data/banana/settings.conf`, ≥64 px targets, 2.4 s `TAP AGAIN` confirm, separate speed% / VDP1 FPS, clock, battery, Hardcore guards, disc switch).
-  - Verified on real RG DS: dashboard renders cleanly, touch buttons respond, physical buttons respond, **59–60/60 FPS, `skip=0`, `vdp1=30–61`**, `EXIT=0` via `Select+Start`, zero crashes.
-  - Note: NanoVG (`MenuScreen` / `OSDNnovg`) is broken on Mesa 25.0.7 Panfrost GLES 3.1 (caused segfault in M0/M3 and black top screen on `F`/`MENU`); will be replaced by our own CPU RGBA menu/library in M4.
-- [x] **M4 — Peel-style library & CPU in-game menu**: Built crash-proof `ScubaMenu` (`scuba_menu.h`, zero NanoVG: Resume, Save/Load, Reset, live Screen Swap, Theme toggle, CD/SFX volume, DSP, Half-Height BG, Quit) + Peel-style 2-screen Python library (`bananaos/runtime/run.py`, 4×2 grid, L/R tabs All/Recent/Favorites, `.m3u` single entry, Play button, BacklightGuard). Deployed to real RG DS as `runtime/0.1.0/` under single `Apps → ScubaSaturn` tile.
-- [ ] **M5 — Remapping, screen swap, themes, RetroAchievements, error recovery**: Live screen swap + theme toggle + Hardcore guards implemented; awaiting device test of full v0.1.0 flow.
-- [ ] **M6 — Installer, updater, English README with screenshots, release archive + SHA-256**: Draft `Install-ScubaSaturn.sh`, `scubasaturn_update.py`, and `ScubaSaturn.sh` created; awaiting device verification and release packaging.
-
-## Host Environment Notes
-
-- Cross-toolchain: Bootlin `aarch64--glibc--stable-2025.08-1` (installed locally in `toolchain/`, gitignored).
-- CMake: `3.31.6` (installed locally in `toolchain/`, gitignored).
-- `gh` CLI: not yet installed on build host (needed only for final GitHub step).
-
-## Blockers / Waiting On
-
-- RG DS SSH address (to verify installed BananaOS version, `systems.conf`, SDL2 zero-copy patch, and pull `sysroot/` headers & libraries for M0 build).
-- Test game selection from `tested-games-fps-vdp1.md` (including sub-60 games such as Burning Rangers, D-Xhird, Battle Arena Toshinden URA).
+## Known Open / Deferred Items
+1. **Static-scene Fast Forward:** User still reports static scenes feel stalled during fast forward (saved for last by user request).
+2. **Manual device verification pending** for latest `.m3u` disc switch, real `.cht` game toggle + Hardcore block, `SIGSTOP`/`SIGCONT`, and `SCUBA_SWAP=1` top touch.
+3. **GitHub publication:** Not pushed yet; `gh` CLI not installed on host.
