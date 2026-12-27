@@ -71,8 +71,8 @@ Switch between `RG DS Default` and `Classic Arc` layouts in `Settings`.
     states/
     screenshots/
     boxart/
+    cheats/
     logs/
-    .yabasanshiro/cheats/
 /data/roms/saturn/   (.chd, .cue, .iso, .m3u)
 /data/bios/          (optional: saturn_bios.bin / sega_101.bin / mpr-17933.bin)
 ```

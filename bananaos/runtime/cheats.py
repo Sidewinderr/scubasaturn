@@ -8,15 +8,31 @@ Downloads only the selected game's .cht file. Never silently applies another gam
 """
 import json
 import re
+import shutil
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
 RAW_BASE = "https://raw.githubusercontent.com/libretro/libretro-database/master/cht/Sega%20-%20Saturn/"
 TREE_URL = "https://api.github.com/repos/libretro/libretro-database/git/trees/master?recursive=1"
+USER_CHEAT_DIR = Path("/data/banana/scubasaturn/userdata/cheats")
 CHEAT_DIR = Path("/data/banana/scubasaturn/userdata/.yabasanshiro/cheats")
 CACHE_IDX = CHEAT_DIR / "_index.json"
 UA = {"User-Agent": "ScubaSaturn/0.1", "Accept": "application/vnd.github+json"}
+
+
+def sync_visible_dir() -> None:
+    """Mirror .cht files between visible userdata/cheats/ and core .yabasanshiro/cheats/."""
+    USER_CHEAT_DIR.mkdir(parents=True, exist_ok=True)
+    CHEAT_DIR.mkdir(parents=True, exist_ok=True)
+    for src_dir, dst_dir in ((USER_CHEAT_DIR, CHEAT_DIR), (CHEAT_DIR, USER_CHEAT_DIR)):
+        for p in src_dir.glob("*.cht"):
+            dst = dst_dir / p.name
+            try:
+                if not dst.is_file() or p.stat().st_mtime > dst.stat().st_mtime:
+                    shutil.copy2(p, dst)
+            except OSError:
+                pass
 
 
 def norm_key(name: str) -> str:
@@ -25,6 +41,7 @@ def norm_key(name: str) -> str:
 
 
 def list_local(rom_stem: str) -> list:
+    sync_visible_dir()
     if not CHEAT_DIR.is_dir():
         return []
     gk = norm_key(rom_stem)
@@ -116,6 +133,7 @@ def download_cht(filename: str) -> Path:
     tmp = dest.with_suffix(".tmp")
     tmp.write_bytes(data)
     tmp.replace(dest)
+    sync_visible_dir()
     return dest
 
 
@@ -162,4 +180,5 @@ def append_manual_code(rom_stem: str, desc: str, code: str) -> Path:
     else:
         existing = f"cheats = {total}\n" + existing
     dest.write_text(existing + block, encoding="utf-8")
+    sync_visible_dir()
     return dest

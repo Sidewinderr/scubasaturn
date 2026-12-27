@@ -634,7 +634,7 @@ class DualLibrary:
         y0, rh = 120, 48
         if not shown:
             self.draw_text(self.f_med, "No matching cheats loaded.", ox + 200, 210, pal["dim"])
-            self.draw_text(self.f_sm, "Tap FETCH, + AR CODE, or put a .cht in userdata/.yabasanshiro/cheats/", ox + 66, 244, pal["dim"])
+            self.draw_text(self.f_sm, "Tap FETCH, + AR CODE, or put a .cht in userdata/cheats/", ox + 96, 244, pal["dim"])
         else:
             for vis in range(per_page):
                 idx = start + vis
@@ -1228,8 +1228,9 @@ def merge_overrides(settings: dict) -> None:
 
 def main() -> int:
     USER.mkdir(parents=True, exist_ok=True)
-    for sub in ("config", "saves", "states", "screenshots", "logs", "boxart", ".yabasanshiro/cheats"):
+    for sub in ("config", "saves", "states", "screenshots", "logs", "boxart", "cheats", ".yabasanshiro/cheats"):
         (USER / sub).mkdir(parents=True, exist_ok=True)
+    cheats_mod.sync_visible_dir()
 
     log = USER / "logs" / ("run-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S") + ".log")
     settings_path = USER / "config" / "scubasaturn.json"
@@ -1252,6 +1253,7 @@ def main() -> int:
                 return 0
 
             rom_stem = Path(chosen).stem
+            cheats_mod.sync_visible_dir()
             write_yaba_config(rom_stem, settings)
 
             rec = [p for p in state.get("recent", []) if p != chosen]
