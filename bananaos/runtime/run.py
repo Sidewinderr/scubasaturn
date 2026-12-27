@@ -182,6 +182,7 @@ class DualLibrary:
         self.ar_input = ""
         self.update_status = ""
         self.update_busy = False
+        self.per_game = False
         self.app_version = "0.1.0"
         try:
             self.app_version = (HERE / "VERSION").read_text().strip() or "0.1.0"
@@ -417,30 +418,59 @@ class DualLibrary:
             self.cht_status = "No local .cht found. Press A on Fetch."
         self.cht_sel = 0
 
+    def active_settings(self) -> dict:
+        if self.per_game:
+            games = self.visible_games()
+            if games:
+                stem = games[self.sel]["name"]
+                gp = USER / "config" / "games" / f"{stem}.json"
+                ov = load_json(gp, {})
+                merged = dict(self.settings)
+                merged.update(ov)
+                return merged
+        return self.settings
+
+    def save_active_setting(self, key: str, val) -> None:
+        if self.per_game:
+            games = self.visible_games()
+            if games:
+                stem = games[self.sel]["name"]
+                gp = USER / "config" / "games" / f"{stem}.json"
+                ov = load_json(gp, {})
+                ov[key] = val
+                save_json(gp, ov)
+                return
+        self.settings[key] = val
+
     def settings_rows(self) -> list:
-        bios_state = "Auto" if self.settings.get("use_bios", False) else "HLE"
+        s = self.active_settings()
+        bios_state = "Auto" if s.get("use_bios", False) else "HLE"
+        games = self.visible_games()
+        gname = games[self.sel]["name"][:14] if games else "None"
+        scope_lbl = f"Game: {gname}" if self.per_game else "Global"
         return [
-            ("Game Screen", "Bottom" if self.settings.get("swap", False) else "Top", "swap"),
-            ("Companion Screen", ["Always On", "10s Idle Off", "Always Off"][int(self.settings.get("dash_blank", 0)) % 3], "dash_blank"),
-            ("Aspect / Fit", "Stretch" if int(self.settings.get("aspect", 0)) else "4:3", "aspect"),
-            ("Internal Resolution", "2x" if int(self.settings.get("resolution", 3)) == 1 else "Original", "resolution"),
-            ("FPS / Speed Overlay", "On" if self.settings.get("fps_overlay", False) else "Off", "fps_overlay"),
-            ("Theme", self.settings.get("theme", "auto").capitalize(), "theme"),
-            ("Compute Shader", "On" if self.settings.get("compute_shader", True) else "Off", "compute_shader"),
-            ("Half-Height BG", "On" if self.settings.get("interlace_half", False) else "Off", "interlace_half"),
-            ("Frame Skip", "On" if self.settings.get("frame_skip", False) else "Off", "frame_skip"),
-            ("Sound DSP (Reverb)", "On" if self.settings.get("dsp", True) else "Off", "dsp"),
-            ("CD Music Volume", f"{self.settings.get('cd_vol', 100)}%", "cd_vol"),
-            ("SFX Volume", f"{self.settings.get('sfx_vol', 100)}%", "sfx_vol"),
-            ("Button Layout", "Classic Arc" if int(self.settings.get("layout_preset", 0)) == 1 else "RG DS Default", "layout_preset"),
-            ("Analog Deadzone", f"{int(self.settings.get('deadzone', 35))}%", "deadzone"),
-            ("Save Slot Count", str(int(self.settings.get("slot_count", 10))), "slot_count"),
-            ("Auto-Save on Exit", "On" if self.settings.get("auto_save", False) else "Off", "auto_save"),
-            ("Auto-Load on Start", "On" if self.settings.get("auto_load", False) else "Off", "auto_load"),
-            ("Performance Profile", self.settings.get("perf_profile", "balanced").capitalize(), "perf_profile"),
-            ("RAM Cartridge", self.settings.get("cart", "4mb").upper(), "cart"),
-            ("Sort Order", self.settings.get("sort", "name").capitalize(), "sort"),
-            ("System Language", LANGS[int(self.settings.get("language", 0)) % len(LANGS)], "language"),
+            ("Settings Scope", scope_lbl, "scope"),
+            ("Game Screen", "Bottom" if s.get("swap", False) else "Top", "swap"),
+            ("Companion Screen", ["Always On", "10s Idle Off", "Always Off"][int(s.get("dash_blank", 0)) % 3], "dash_blank"),
+            ("Aspect / Fit", "Stretch" if int(s.get("aspect", 0)) else "4:3", "aspect"),
+            ("Internal Resolution", "2x" if int(s.get("resolution", 3)) == 1 else "Original", "resolution"),
+            ("FPS / Speed Overlay", "On" if s.get("fps_overlay", False) else "Off", "fps_overlay"),
+            ("Theme", s.get("theme", "auto").capitalize(), "theme"),
+            ("Compute Shader", "On" if s.get("compute_shader", True) else "Off", "compute_shader"),
+            ("Half-Height BG", "On" if s.get("interlace_half", False) else "Off", "interlace_half"),
+            ("Frame Skip", "On" if s.get("frame_skip", False) else "Off", "frame_skip"),
+            ("Sound DSP (Reverb)", "On" if s.get("dsp", True) else "Off", "dsp"),
+            ("CD Music Volume", f"{s.get('cd_vol', 100)}%", "cd_vol"),
+            ("SFX Volume", f"{s.get('sfx_vol', 100)}%", "sfx_vol"),
+            ("Button Layout", "Classic Arc" if int(s.get("layout_preset", 0)) == 1 else "RG DS Default", "layout_preset"),
+            ("Analog Deadzone", f"{int(s.get('deadzone', 35))}%", "deadzone"),
+            ("Save Slot Count", str(int(s.get("slot_count", 10))), "slot_count"),
+            ("Auto-Save on Exit", "On" if s.get("auto_save", False) else "Off", "auto_save"),
+            ("Auto-Load on Start", "On" if s.get("auto_load", False) else "Off", "auto_load"),
+            ("Performance Profile", s.get("perf_profile", "balanced").capitalize(), "perf_profile"),
+            ("RAM Cartridge", s.get("cart", "4mb").upper(), "cart"),
+            ("Sort Order", s.get("sort", "name").capitalize(), "sort"),
+            ("System Language", LANGS[int(s.get("language", 0)) % len(LANGS)], "language"),
             ("BIOS Mode", bios_state, "use_bios"),
             ("Controller Test", "Open", "ctrl_test"),
             ("System Info", "Open", "sys_info"),
@@ -757,56 +787,59 @@ class DualLibrary:
     def adjust_setting(self, direction: int) -> None:
         rows = self.settings_rows()
         _lbl, _val, key = rows[self.set_sel]
-        if key == "swap":
-            self.settings["swap"] = not self.settings.get("swap", False)
+        s = self.active_settings()
+        if key == "scope":
+            self.per_game = not self.per_game
+        elif key == "swap":
+            self.save_active_setting("swap", not s.get("swap", False))
         elif key == "dash_blank":
-            self.settings["dash_blank"] = (int(self.settings.get("dash_blank", 0)) + direction) % 3
+            self.save_active_setting("dash_blank", (int(s.get("dash_blank", 0)) + direction) % 3)
         elif key == "aspect":
-            self.settings["aspect"] = 0 if int(self.settings.get("aspect", 0)) else 1
+            self.save_active_setting("aspect", 0 if int(s.get("aspect", 0)) else 1)
         elif key == "resolution":
-            self.settings["resolution"] = 1 if int(self.settings.get("resolution", 3)) == 3 else 3
+            self.save_active_setting("resolution", 1 if int(s.get("resolution", 3)) == 3 else 3)
         elif key == "fps_overlay":
-            self.settings["fps_overlay"] = not self.settings.get("fps_overlay", False)
+            self.save_active_setting("fps_overlay", not s.get("fps_overlay", False))
         elif key == "theme":
             order = ["auto", "dark", "light"]
-            cur = self.settings.get("theme", "auto")
-            self.settings["theme"] = order[(order.index(cur) + direction) % 3]
+            cur = s.get("theme", "auto")
+            self.save_active_setting("theme", order[(order.index(cur) + direction) % 3])
         elif key in ("compute_shader", "interlace_half", "frame_skip", "dsp", "use_bios"):
-            self.settings[key] = not self.settings.get(key, key in ("compute_shader", "dsp"))
+            self.save_active_setting(key, not s.get(key, key in ("compute_shader", "dsp")))
         elif key == "cd_vol":
-            self.settings["cd_vol"] = max(0, min(150, int(self.settings.get("cd_vol", 100)) + direction * 25))
+            self.save_active_setting("cd_vol", max(0, min(150, int(s.get("cd_vol", 100)) + direction * 25)))
         elif key == "sfx_vol":
-            self.settings["sfx_vol"] = max(0, min(150, int(self.settings.get("sfx_vol", 100)) + direction * 25))
+            self.save_active_setting("sfx_vol", max(0, min(150, int(s.get("sfx_vol", 100)) + direction * 25)))
         elif key == "layout_preset":
-            self.settings["layout_preset"] = 1 if int(self.settings.get("layout_preset", 0)) == 0 else 0
+            self.save_active_setting("layout_preset", 1 if int(s.get("layout_preset", 0)) == 0 else 0)
         elif key == "deadzone":
             opts = [20, 30, 35, 45, 55]
-            cur = int(self.settings.get("deadzone", 35))
+            cur = int(s.get("deadzone", 35))
             idx = opts.index(cur) if cur in opts else 2
-            self.settings["deadzone"] = opts[(idx + direction) % len(opts)]
+            self.save_active_setting("deadzone", opts[(idx + direction) % len(opts)])
         elif key == "slot_count":
             opts = [5, 10, 20]
-            cur = int(self.settings.get("slot_count", 10))
+            cur = int(s.get("slot_count", 10))
             idx = opts.index(cur) if cur in opts else 1
-            self.settings["slot_count"] = opts[(idx + direction) % len(opts)]
+            self.save_active_setting("slot_count", opts[(idx + direction) % len(opts)])
         elif key in ("auto_save", "auto_load"):
-            self.settings[key] = not self.settings.get(key, False)
+            self.save_active_setting(key, not s.get(key, False))
         elif key == "perf_profile":
             order = ["balanced", "performance"]
-            cur = self.settings.get("perf_profile", "balanced")
-            self.settings["perf_profile"] = order[(order.index(cur) + direction) % 2]
+            cur = s.get("perf_profile", "balanced")
+            self.save_active_setting("perf_profile", order[(order.index(cur) + direction) % 2])
         elif key == "cart":
             order = ["4mb", "1mb", "none"]
-            cur = self.settings.get("cart", "4mb")
+            cur = s.get("cart", "4mb")
             idx = order.index(cur) if cur in order else 0
-            self.settings["cart"] = order[(idx + direction) % 3]
+            self.save_active_setting("cart", order[(idx + direction) % 3])
         elif key == "sort":
             order = ["name", "playtime"]
-            cur = self.settings.get("sort", "name")
+            cur = s.get("sort", "name")
             idx = order.index(cur) if cur in order else 0
-            self.settings["sort"] = order[(idx + direction) % 2]
+            self.save_active_setting("sort", order[(idx + direction) % 2])
         elif key == "language":
-            self.settings["language"] = (int(self.settings.get("language", 0)) + direction) % len(LANGS)
+            self.save_active_setting("language", (int(s.get("language", 0)) + direction) % len(LANGS))
         elif key == "ctrl_test":
             self.view = 3
         elif key == "sys_info":
@@ -816,8 +849,15 @@ class DualLibrary:
         elif key == "dl_covers":
             boxart.download_all_missing_async(self.games, on_done=lambda n: setattr(self, "cover_dirty", True))
         elif key == "reset":
-            self.settings.clear()
-            self.settings.update({"theme": "auto", "swap": False, "compute_shader": True, "dsp": True, "cd_vol": 100, "sfx_vol": 100})
+            if self.per_game:
+                games = self.visible_games()
+                if games:
+                    gp = USER / "config" / "games" / f"{games[self.sel]['name']}.json"
+                    if gp.is_file():
+                        gp.unlink()
+            else:
+                self.settings.clear()
+                self.settings.update({"theme": "auto", "swap": False, "compute_shader": True, "dsp": True, "cd_vol": 100, "sfx_vol": 100})
 
     def btn_name(self, code: int) -> str:
         return {
@@ -1259,7 +1299,10 @@ def main() -> int:
 
             rom_stem = Path(chosen).stem
             cheats_mod.sync_visible_dir()
-            write_yaba_config(rom_stem, settings)
+            eff = dict(settings)
+            gp = USER / "config" / "games" / f"{rom_stem}.json"
+            eff.update(load_json(gp, {}))
+            write_yaba_config(rom_stem, eff)
 
             rec = [p for p in state.get("recent", []) if p != chosen]
             rec.insert(0, chosen)
@@ -1274,43 +1317,43 @@ def main() -> int:
             env["SDL_VIDEO_EGL_DRIVER"] = "libEGL.so.1"
             env["SDL_VIDEO_GL_DRIVER"] = "libGLESv2.so.2"
             env["SCUBA_STATS"] = "1"
-            if settings.get("swap", False):
+            if eff.get("swap", False):
                 env["SCUBA_SWAP"] = "1"
             else:
                 env.pop("SCUBA_SWAP", None)
-            if settings.get("fps_overlay", False):
+            if eff.get("fps_overlay", False):
                 env["SCUBA_FPS_OVERLAY"] = "1"
             else:
                 env.pop("SCUBA_FPS_OVERLAY", None)
-            env["SCUBA_LAYOUT"] = str(int(settings.get("layout_preset", 0)))
-            env["SCUBA_DEADZONE"] = str(int(settings.get("deadzone", 35)))
-            env["SCUBA_SLOTS"] = str(int(settings.get("slot_count", 10)))
-            env["SCUBA_CART"] = str(settings.get("cart", "4mb"))
-            env["SCUBA_DASH_BLANK"] = str(int(settings.get("dash_blank", 0)) % 3)
-            if settings.get("auto_save", False):
+            env["SCUBA_LAYOUT"] = str(int(eff.get("layout_preset", 0)))
+            env["SCUBA_DEADZONE"] = str(int(eff.get("deadzone", 35)))
+            env["SCUBA_SLOTS"] = str(int(eff.get("slot_count", 10)))
+            env["SCUBA_CART"] = str(eff.get("cart", "4mb"))
+            env["SCUBA_DASH_BLANK"] = str(int(eff.get("dash_blank", 0)) % 3)
+            if eff.get("auto_save", False):
                 env["SCUBA_AUTO_SAVE"] = "1"
             else:
                 env.pop("SCUBA_AUTO_SAVE", None)
-            if settings.get("auto_load", False):
+            if eff.get("auto_load", False):
                 env["SCUBA_AUTO_LOAD"] = "1"
             else:
                 env.pop("SCUBA_AUTO_LOAD", None)
-            apply_perf_profile(settings.get("perf_profile", "balanced"))
+            apply_perf_profile(eff.get("perf_profile", "balanced"))
             cv = boxart.cover_path(rom_stem)
             if cv.is_file():
                 env["SCUBA_COVER"] = str(cv)
             else:
                 env.pop("SCUBA_COVER", None)
-            th = settings.get("theme", "auto")
+            th = eff.get("theme", "auto")
             if th in ("light", "dark"):
                 env["SCUBA_THEME"] = th
             else:
                 env.pop("SCUBA_THEME", None)
 
             cmd = [str(HERE / "scubasaturn"), "-i", chosen, "-r", "3"]
-            if not settings.get("frame_skip", False):
+            if not eff.get("frame_skip", False):
                 cmd.append("-nf")
-            if settings.get("use_bios", False):
+            if eff.get("use_bios", False):
                 b = find_bios()
                 if b:
                     cmd += ["-b", b]
