@@ -421,6 +421,7 @@ class DualLibrary:
         bios_state = "Auto" if self.settings.get("use_bios", False) else "HLE"
         return [
             ("Game Screen", "Bottom" if self.settings.get("swap", False) else "Top", "swap"),
+            ("Companion Screen", ["Always On", "10s Idle Off", "Always Off"][int(self.settings.get("dash_blank", 0)) % 3], "dash_blank"),
             ("Aspect / Fit", "Stretch" if int(self.settings.get("aspect", 0)) else "4:3", "aspect"),
             ("Internal Resolution", "2x" if int(self.settings.get("resolution", 3)) == 1 else "Original", "resolution"),
             ("FPS / Speed Overlay", "On" if self.settings.get("fps_overlay", False) else "Off", "fps_overlay"),
@@ -758,6 +759,8 @@ class DualLibrary:
         _lbl, _val, key = rows[self.set_sel]
         if key == "swap":
             self.settings["swap"] = not self.settings.get("swap", False)
+        elif key == "dash_blank":
+            self.settings["dash_blank"] = (int(self.settings.get("dash_blank", 0)) + direction) % 3
         elif key == "aspect":
             self.settings["aspect"] = 0 if int(self.settings.get("aspect", 0)) else 1
         elif key == "resolution":
@@ -1219,7 +1222,7 @@ def merge_overrides(settings: dict) -> None:
             k, v = k.strip(), v.strip()
             if k in ("swap", "frame_skip", "fps_overlay", "interlace_half", "dsp", "compute_shader"):
                 settings[k] = (v == "1")
-            elif k in ("aspect", "resolution", "cd_vol", "sfx_vol", "layout_preset", "language"):
+            elif k in ("aspect", "resolution", "cd_vol", "sfx_vol", "layout_preset", "language", "dash_blank"):
                 settings[k] = int(v)
             elif k == "theme" and v in ("light", "dark", "auto"):
                 settings[k] = v
@@ -1283,6 +1286,7 @@ def main() -> int:
             env["SCUBA_DEADZONE"] = str(int(settings.get("deadzone", 35)))
             env["SCUBA_SLOTS"] = str(int(settings.get("slot_count", 10)))
             env["SCUBA_CART"] = str(settings.get("cart", "4mb"))
+            env["SCUBA_DASH_BLANK"] = str(int(settings.get("dash_blank", 0)) % 3)
             if settings.get("auto_save", False):
                 env["SCUBA_AUTO_SAVE"] = "1"
             else:

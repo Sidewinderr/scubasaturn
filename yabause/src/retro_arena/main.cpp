@@ -392,6 +392,7 @@ static void ScubaSaveOverrides() {
   fprintf(f, "layout_preset=%d\n", g_scuba_joy.layout_preset);
   fprintf(f, "compute_shader=%d\n", g_scuba_menu.compute_shader ? 1 : 0);
   fprintf(f, "language=%d\n", g_scuba_menu.sys_lang);
+  fprintf(f, "dash_blank=%d\n", g_scuba_dash.blank_mode);
   fclose(f);
 }
 
@@ -433,6 +434,7 @@ static void ScubaSyncMenuState() {
   g_scuba_menu.aspect = g_keep_aspect_rate;
   g_scuba_menu.resolution = g_resolution_mode;
   g_scuba_menu.layout_preset = g_scuba_joy.layout_preset;
+  g_scuba_menu.dash_blank = g_scuba_dash.blank_mode;
   {
     Preference pr(cdpath);
     g_scuba_menu.compute_shader = pr.getBool("Use compute shader", true);
@@ -1014,6 +1016,10 @@ int main(int argc, char** argv)
     int sc = atoi(getenv("SCUBA_SLOTS"));
     if (sc >= 3 && sc <= 20) g_scuba_dash.slot_count = sc;
   }
+  if (getenv("SCUBA_DASH_BLANK")) {
+    int bm = atoi(getenv("SCUBA_DASH_BLANK"));
+    if (bm >= 0 && bm <= 2) g_scuba_dash.blank_mode = bm;
+  }
   if (getenv("SCUBA_AUTO_LOAD") && strcmp(getenv("SCUBA_AUTO_LOAD"), "1") == 0 && !RA_HardcoreActive()) {
     char asf[512];
     snprintf(asf, sizeof(asf), "%s/%s_auto.yss", s_savepath, cdip ? cdip->itemnum : "GAME");
@@ -1150,6 +1156,10 @@ int main(int argc, char** argv)
         } else if (mid == scuba::MA_OPEN_TRAY) {
           Cs2ForceOpenTray();
           g_scuba_dash.show_notice("CD Tray opened", 2.0);
+        } else if (mid == scuba::MA_DASH_BLANK) {
+          g_scuba_dash.blank_mode = g_scuba_menu.dash_blank;
+          g_scuba_dash.last_touch_time = scuba::Dashboard::now_sec();
+          g_scuba_dash.mark_dirty();
         } else if (mid == scuba::MA_CHEAT_ALL_OFF) {
           int count = 0;
           cheatlist_struct *list = CheatGetList(&count);

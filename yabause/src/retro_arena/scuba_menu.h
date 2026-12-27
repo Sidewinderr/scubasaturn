@@ -51,6 +51,7 @@ enum MenuAction {
     MA_SYS_LANG = 21,
     MA_OPEN_TRAY = 22,
     MA_BIOS_MODE = 23,
+    MA_DASH_BLANK = 24,
 };
 
 struct CheatEntry {
@@ -80,6 +81,7 @@ public:
     bool compute_shader = true;
     int sys_lang = 0; // 0=English, 1=Deutsch, 2=Francais, 3=Espanol, 4=Italiano, 5=Japanese
     bool use_bios = false;
+    int dash_blank = 0; // 0=Always On, 1=10s Idle Off, 2=Always Off
     int cd_vol = 100;
     int sfx_vol = 100;
     bool dsp_on = true;
@@ -137,7 +139,7 @@ public:
         switch (view) {
             case MV_MAIN:     return 10;
             case MV_CHEATS:   return 1 + (int)cheats.size(); // row 0 = ALL OFF
-            case MV_VIDEO:    return 8;
+            case MV_VIDEO:    return 9;
             case MV_AUDIO:    return 7;
             case MV_CONTROLS: return 2; // row 0 = Layout, row 1 = Back
             case MV_SYSTEM:   return 1; // Back
@@ -225,7 +227,8 @@ public:
                 case 4: fps_overlay = !fps_overlay; return MA_FPS_OVERLAY;
                 case 5: interlace_half = !interlace_half; return MA_INTERLACE_HALF;
                 case 6: compute_shader = !compute_shader; return MA_COMPUTE_SHADER;
-                case 7: light_theme = !light_theme; return MA_THEME;
+                case 7: dash_blank = (dash_blank + dir + 3) % 3; return MA_DASH_BLANK;
+                case 8: light_theme = !light_theme; return MA_THEME;
             }
         }
         if (view == MV_AUDIO) {
@@ -413,12 +416,13 @@ private:
             }
         } else if (view == MV_VIDEO) {
             render_header("VIDEO", "Video & Display", t);
-            const char *labels[8] = {
+            static const char *kBlank[3] = { "Always On", "10s Idle Off", "Always Off" };
+            const char *labels[9] = {
                 "Game Screen", "Aspect / Fit", "Internal Resolution",
                 "Frame Skip", "FPS / Speed Overlay", "Half-Height BG",
-                "Compute Shader", "Theme"
+                "Compute Shader", "Companion Screen", "Theme"
             };
-            const char *vals[8] = {
+            const char *vals[9] = {
                 swapped ? "Bottom" : "Top",
                 aspect == 0 ? "4:3" : "Stretch",
                 resolution == 3 ? "Original" : "2x (restart)",
@@ -426,10 +430,11 @@ private:
                 fps_overlay ? "On" : "Off",
                 interlace_half ? "On" : "Off",
                 compute_shader ? "On (restart)" : "Off (restart)",
+                kBlank[dash_blank % 3],
                 light_theme ? "Light" : "Dark",
             };
-            for (int i = 0; i < 8; ++i) {
-                draw_row(20, 68 + i * 42, W - 40, 37, labels[i], vals[i], i == selected, false, t);
+            for (int i = 0; i < 9; ++i) {
+                draw_row(20, 66 + i * 39, W - 40, 35, labels[i], vals[i], i == selected, false, t);
             }
         } else if (view == MV_AUDIO) {
             render_header("AUDIO", "Audio & Core", t);

@@ -188,6 +188,8 @@ public:
     std::string game_id;
     int slot = 0;
     int slot_count = 10;
+    int blank_mode = 0; // 0=Always On, 1=10s Idle Off, 2=Always Off
+    double last_touch_time = 0.0;
     int disc_idx = 0;
     int disc_total = 1;
     int cheats_active = 0;
@@ -231,6 +233,7 @@ public:
         disc_idx = 0;
         light_theme = DetectLightTheme();
         start_time = now_sec();
+        last_touch_time = start_time;
         dirty_ = true;
         poll_system(start_time);
         const char *cv = getenv("SCUBA_COVER");
@@ -330,6 +333,7 @@ public:
 
     DashAction on_touch(bool down, int px, int py) {
         double now = now_sec();
+        last_touch_time = now;
         DashAction hit = ACT_NONE;
         for (const auto &c : kDashCells) {
             if (c.contains(px, py)) { hit = c.action; break; }
@@ -387,6 +391,22 @@ public:
         if (panel_h <= 0) panel_h = H;
         double now = now_sec();
         poll_system(now);
+
+        if (blank_mode == 2 || (blank_mode == 1 && (now - last_touch_time) >= 10.0)) {
+            GLint prev_fbo = 0, prev_vp[4] = {0,0,win_w,win_h};
+            glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
+            glGetIntegerv(GL_VIEWPORT, prev_vp);
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glViewport(panel_x, 0, panel_w, panel_h);
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(panel_x, 0, panel_w, panel_h);
+            glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glDisable(GL_SCISSOR_TEST);
+            glViewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
+            glBindFramebuffer(GL_FRAMEBUFFER, prev_fbo);
+            return;
+        }
 
         if (emu_fps != last_fps_ || vdp1_fps != last_vdp1_ || paused != last_paused_ ||
             fastfwd != last_ff_ || ff_mode != last_ff_mode_ || muted != last_mute_ ||
