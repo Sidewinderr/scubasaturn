@@ -3,7 +3,7 @@
 """ScubaSaturn BananaOS launcher & Peel-style dual-screen library.
 
 Layout:
-  /data/banana/scubasaturn/{current,previous,runtime/<ver>,userdata/{config,saves,states,screenshots,logs}}
+  /data/banana/scubasaturn/{current,previous,runtime/<ver>,userdata/{config,saves,states,screenshots,logs,boxart}}
 Games: /data/roms/saturn (.chd, .cue, .iso, .m3u)
 BIOS:  /data/bios/saturn_bios.bin (optional; HLE works for most titles)
 """
@@ -12,6 +12,7 @@ import datetime
 import json
 import os
 import select
+import struct
 import subprocess
 import sys
 import time
@@ -22,10 +23,12 @@ import cheats as cheats_mod
 HERE = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("SCUBA_ROOT", "/data/banana/scubasaturn"))
 USER = ROOT / "userdata"
+YABA_DIR = USER / ".yabasanshiro"
 ROMS = Path("/data/roms/saturn")
 BIOS_DIR = Path("/data/bios")
 EXTS = {".chd", ".cue", ".iso", ".m3u"}
 FONT_PATH = b"/usr/share/banana/banana/fonts/Inter-Regular.ttf"
+LANGS = ["English", "Deutsch", "Francais", "Espanol", "Italiano", "Japanese"]
 
 
 def log_line(path: Path, text: str) -> None:
@@ -38,7 +41,6 @@ def log_line(path: Path, text: str) -> None:
 
 
 class BacklightGuard:
-    """Save and restore both panel backlights on exit."""
     def __init__(self) -> None:
         self.saved = {}
         base = Path("/sys/class/backlight")
@@ -92,9 +94,7 @@ def scan_games() -> list:
     m3u_members = set()
     entries = []
     for p in sorted(ROMS.iterdir()):
-        if not p.is_file():
-            continue
-        if p.name.startswith(".") or p.name.startswith("._"):
+        if not p.is_file() or p.name.startswith(".") or p.name.startswith("._"):
             continue
         if p.suffix.lower() == ".m3u":
             try:
@@ -105,9 +105,7 @@ def scan_games() -> list:
             except OSError:
                 pass
     for p in sorted(ROMS.iterdir()):
-        if not p.is_file():
-            continue
-        if p.name.startswith(".") or p.name.startswith("._"):
+        if not p.is_file() or p.name.startswith(".") or p.name.startswith("._"):
             continue
         ext = p.suffix.lower()
         if ext not in EXTS:
@@ -136,18 +134,49 @@ def find_bios() -> str:
     return ""
 
 
+def write_yaba_config(rom_stem: str, settings: dict) -> None:
+    YABA_DIR.mkdir(parents=True, exist_ok=True)
+    cfg = {
+        "Aspect rate": int(settings.get("aspect", 0)),
+        "Resolution": int(settings.get("resolution", 3)),
+        "Rotate screen": False,
+        "Rotate screen resolution": 0,
+        "Show Fps": 0,
+        "Use compute shader": bool(settings.get("compute_shader", True)),
+        "force 50hz": bool(settings.get("force_50hz", False)),
+        "frame skip": bool(settings.get("frame_skip", False)),
+        "texcache persist": True,
+        "sound dsp": 1 if settings.get("dsp", True) else 0,
+        "interlace half": 1 if settings.get("interlace_half", False) else 0,
+        "cd volume": int(settings.get("cd_vol", 100)),
+        "sfx volume": int(settings.get("sfx_vol", 100)),
+        "system language": int(settings.get("language", 0)),
+    }
+    save_json(YABA_DIR / "default.config", cfg)
+    if rom_stem:
+        save_json(YABA_DIR / f"{rom_stem}.config", cfg)
+
+
 class DualLibrary:
-    """Peel-style 2-screen Saturn library (top: 4x2 grid, bottom: details + Play)."""
+    """Peel-style 2-screen Saturn library with built-in Settings and Cheats views."""
     def __init__(self, games: list, state: dict, settings: dict) -> None:
         self.games = games
         self.state = state
         self.settings = settings
-        self.tab = 0  # 0=All, 1=Recent, 2=Favorites
+        self.tab = 0       # 0=All, 1=Recent, 2=Favorites
+        self.view = 0      # 0=Library, 1=Settings, 2=Cheats
         self.sel = 0
         self.page = 0
+        self.set_sel = 0
+        self.cht_sel = 0
+        self.cht_items = []
+        self.cht_file = None
+        self.cht_status = ""
         self.tabs = ["All", "Recent", "Favorites"]
         self.running = True
         self.chosen = None
+        self.cover_cache = {}
+        self.cover_dirty = False
 
         os.environ["SDL_VIDEODRIVER"] = "dummy"
         os.environ["SDL_BANANA_PANELS"] = "side"
@@ -163,10 +192,7 @@ class DualLibrary:
         except OSError:
             self.img = None
             self.img_load_tex = None
-        self.cover_cache = {}
-        self.cover_dirty = False
-        self.cheat_status = ""
-        boxart.download_all_missing_async(games, on_done=lambda n: setattr(self, "cover_dirty", n > 0))
+
         P, I = c.c_void_p, c.c_int
 
         def api(lib, name, res, *args):
@@ -226,7 +252,9 @@ class DualLibrary:
                     break
             except OSError:
                 pass
-        self.select_held = False
+
+        # Download missing cover art in the background (never stalls UI)
+        boxart.download_all_missing_async(games, on_done=lambda n: setattr(self, "cover_dirty", n > 0))
 
     def palette(self):
         th = self.settings.get("theme", "auto")
@@ -253,6 +281,20 @@ class DualLibrary:
             by_path = {g["path"]: g for g in self.games}
             return [by_path[p] for p in rec if p in by_path]
         return self.games
+
+    def get_cover_tex(self, rom_stem: str):
+        if self.cover_dirty:
+            self.cover_cache.clear()
+            self.cover_dirty = False
+        if rom_stem in self.cover_cache:
+            return self.cover_cache[rom_stem]
+        tex = None
+        if self.img_load_tex:
+            p = boxart.cover_path(rom_stem)
+            if p.is_file():
+                tex = self.img_load_tex(self.r, str(p).encode("utf-8"))
+        self.cover_cache[rom_stem] = tex
+        return tex
 
     def draw_text(self, font, s: str, x: int, y: int, rgb, max_w: int = 0) -> None:
         if not font or not s:
@@ -281,19 +323,34 @@ class DualLibrary:
         else:
             self.outline(self.r, c.byref(rc))
 
-    def get_cover_tex(self, rom_stem: str):
-        if self.cover_dirty:
-            self.cover_cache.clear()
-            self.cover_dirty = False
-        if rom_stem in self.cover_cache:
-            return self.cover_cache[rom_stem]
-        tex = None
-        if self.img_load_tex:
-            p = boxart.cover_path(rom_stem)
-            if p.is_file():
-                tex = self.img_load_tex(self.r, str(p).encode("utf-8"))
-        self.cover_cache[rom_stem] = tex
-        return tex
+    def load_game_cheats(self, rom_stem: str) -> None:
+        local = cheats_mod.list_local(rom_stem)
+        if local:
+            self.cht_file = local[0]
+            self.cht_items = cheats_mod.parse_cht(self.cht_file)
+            self.cht_status = f"Loaded {self.cht_file.name} ({len(self.cht_items)})"
+        else:
+            self.cht_file = None
+            self.cht_items = []
+            self.cht_status = "No local .cht found. Press A on Fetch."
+        self.cht_sel = 0
+
+    def settings_rows(self) -> list:
+        bios_state = "Auto" if self.settings.get("use_bios", False) else "HLE"
+        return [
+            ("Game Screen", "Bottom" if self.settings.get("swap", False) else "Top", "swap"),
+            ("Theme", self.settings.get("theme", "auto").capitalize(), "theme"),
+            ("Compute Shader", "On" if self.settings.get("compute_shader", True) else "Off", "compute_shader"),
+            ("Half-Height BG", "On" if self.settings.get("interlace_half", False) else "Off", "interlace_half"),
+            ("Frame Skip", "On" if self.settings.get("frame_skip", False) else "Off", "frame_skip"),
+            ("Sound DSP (Reverb)", "On" if self.settings.get("dsp", True) else "Off", "dsp"),
+            ("CD Music Volume", f"{self.settings.get('cd_vol', 100)}%", "cd_vol"),
+            ("SFX Volume", f"{self.settings.get('sfx_vol', 100)}%", "sfx_vol"),
+            ("System Language", LANGS[int(self.settings.get("language", 0)) % len(LANGS)], "language"),
+            ("BIOS Mode", bios_state, "use_bios"),
+            ("Download Missing Covers", "Run", "dl_covers"),
+            ("Reset Settings to Default", "Run", "reset"),
+        ]
 
     def draw(self) -> None:
         pal = self.palette()
@@ -314,7 +371,6 @@ class DualLibrary:
         self.draw_text(self.f_title, "ScubaSaturn", 86, 17, pal["ink"])
         self.draw_text(self.f_sm, f"{len(games)} games", self.pw - 110, 24, pal["dim"])
 
-        # Grid 4x2
         cols, rows = 4, 2
         cw, ch, gx, gy = 142, 168, 12, 12
         sx, sy = 16, 70
@@ -341,17 +397,25 @@ class DualLibrary:
                 self.draw_text(self.f_med, badge, cx + 44, cy + 50, pal["accent"])
             if g["path"] in favs:
                 self.draw_text(self.f_sm, "*", cx + cw - 22, cy + 14, pal["accent"])
-            short = g["name"][:18]
-            self.draw_text(self.f_sm, short, cx + 10, cy + 124, pal["ink"], cw - 20)
+            self.draw_text(self.f_sm, g["name"][:18], cx + 10, cy + 124, pal["ink"], cw - 20)
             if len(g["name"]) > 18:
                 self.draw_text(self.f_sm, g["name"][18:36], cx + 10, cy + 142, pal["dim"], cw - 20)
-
         if not games:
             self.draw_text(self.f_med, "No Saturn games found in /data/roms/saturn", 90, 220, pal["dim"])
-        self.draw_text(self.f_sm, "D-pad: Select   L/R: Tab   Y: Favorite", 16, self.h - 26, pal["dim"])
+        self.draw_text(self.f_sm, "D-pad: Select   L1/R1: Tab   Y: Favorite", 16, self.h - 26, pal["dim"])
 
-        # === BOTTOM PANEL (right half, x=self.pw): Tabs + details + Play ===
+        # === BOTTOM PANEL (right half, x=self.pw) ===
         ox = self.pw
+        if self.view == 1:
+            self.draw_settings(ox, pal)
+        elif self.view == 2:
+            self.draw_cheats(ox, pal, games)
+        else:
+            self.draw_details(ox, pal, games, favs)
+
+        self.present(self.r)
+
+    def draw_details(self, ox: int, pal: dict, games: list, favs: set) -> None:
         tx = ox + 120
         for ti, tname in enumerate(self.tabs):
             tw = 130
@@ -362,62 +426,162 @@ class DualLibrary:
 
         if games:
             g = games[self.sel]
-            self.rect(ox + 16, 76, self.pw - 32, 130, pal["card"])
-            self.rect(ox + 28, 90, 102, 102, pal["bg"])
+            self.rect(ox + 16, 76, self.pw - 32, 134, pal["card"])
+            self.rect(ox + 28, 90, 106, 106, pal["bg"])
             dtex = self.get_cover_tex(g["name"])
             if dtex:
-                self.rcopy(self.r, dtex, None, c.byref(self.R(ox + 28, 90, 102, 102)))
+                self.rcopy(self.r, dtex, None, c.byref(self.R(ox + 28, 90, 106, 106)))
             else:
                 self.draw_text(self.f_med, g["ext"], ox + 56, 130, pal["accent"])
-            self.draw_text(self.f_title, g["name"], ox + 146, 98, pal["ink"], self.pw - 180)
+            self.draw_text(self.f_title, g["name"], ox + 148, 98, pal["ink"], self.pw - 180)
             info = "Multi-disc (.m3u)" if g["multi"] else f"Format: {g['ext']}"
-            self.draw_text(self.f_sm, info, ox + 146, 138, pal["dim"])
-            self.draw_text(self.f_sm, "Favorite: " + ("Yes" if g["path"] in favs else "No"), ox + 146, 162, pal["dim"])
+            self.draw_text(self.f_sm, info, ox + 148, 138, pal["dim"])
+            self.draw_text(self.f_sm, "Favorite: " + ("Yes" if g["path"] in favs else "No"), ox + 148, 162, pal["dim"])
+            bios = "Found" if find_bios() else "HLE"
+            self.draw_text(self.f_sm, f"BIOS: {bios}", ox + 148, 184, pal["dim"])
 
-        # Settings card
-        self.rect(ox + 16, 222, self.pw - 32, 128, pal["card"])
-        scr = "Bottom" if self.settings.get("swap", False) else "Top"
-        th = self.settings.get("theme", "auto").capitalize()
-        cs = "On" if self.settings.get("compute_shader", True) else "Off"
-        bios = "Found" if find_bios() else "HLE"
-        self.draw_text(self.f_med, f"Game Screen (X): {scr}", ox + 34, 240, pal["ink"])
-        self.draw_text(self.f_med, f"Theme (SELECT): {th}", ox + 34, 272, pal["ink"])
-        self.draw_text(self.f_med, f"Compute Shader: {cs}", ox + 34, 304, pal["ink"])
-        self.draw_text(self.f_sm, f"BIOS: {bios}   |   Games: /data/roms/saturn", ox + 34, 328, pal["dim"])
+        # Action row: Settings / Cheats
+        self.rect(ox + 16, 228, 296, 62, pal["card"])
+        self.rect(ox + 16, 228, 296, 62, pal["border"], fill=False)
+        self.draw_text(self.f_med, "X   SETTINGS", ox + 96, 248, pal["ink"])
+
+        self.rect(ox + 328, 228, 296, 62, pal["card"])
+        self.rect(ox + 328, 228, 296, 62, pal["border"], fill=False)
+        self.draw_text(self.f_med, "L2   CHEATS", ox + 412, 248, pal["ink"])
 
         # Large Play button
-        self.rect(ox + 16, 368, self.pw - 32, 66, pal["accent"])
-        self.draw_text(self.f_title, "A   PLAY GAME", ox + self.pw // 2 - 80, 386, pal["accent_ink"])
-        self.draw_text(self.f_sm, "B: Exit   X: Swap Screen   Y: Favorite   SELECT: Theme", ox + 110, self.h - 28, pal["dim"])
+        self.rect(ox + 16, 312, self.pw - 32, 74, pal["accent"])
+        self.draw_text(self.f_title, "A   PLAY GAME", ox + self.pw // 2 - 84, 334, pal["accent_ink"])
 
-        self.present(self.r)
+        self.draw_text(self.f_sm, "B: Exit   X: Settings   L2: Cheats   Y: Favorite", ox + 116, self.h - 28, pal["dim"])
+
+    def draw_settings(self, ox: int, pal: dict) -> None:
+        self.rect(ox + 16, 14, self.pw - 32, 42, pal["card"])
+        self.draw_text(self.f_title, "Settings", ox + 30, 21, pal["ink"])
+        self.draw_text(self.f_sm, "A / L / R: Change    B: Back", ox + 390, 27, pal["dim"])
+
+        rows = self.settings_rows()
+        y0, rh = 66, 31
+        for i, (label, val, _key) in enumerate(rows):
+            sel = (i == self.set_sel)
+            ry = y0 + i * rh
+            self.rect(ox + 18, ry, self.pw - 36, rh - 3, pal["accent"] if sel else pal["card"])
+            self.draw_text(self.f_sm, label, ox + 32, ry + 6, pal["accent_ink"] if sel else pal["ink"])
+            self.draw_text(self.f_sm, val, ox + self.pw - 110, ry + 6, pal["accent_ink"] if sel else pal["accent"])
+
+    def draw_cheats(self, ox: int, pal: dict, games: list) -> None:
+        self.rect(ox + 16, 14, self.pw - 32, 42, pal["card"])
+        self.draw_text(self.f_title, "Cheats", ox + 30, 21, pal["ink"])
+        self.draw_text(self.f_sm, "B: Back   A: Toggle / Fetch", ox + 388, 27, pal["dim"])
+
+        items = [("FETCH FROM LIBRETRO-DATABASE", False, True), ("ALL OFF", False, True)]
+        for ch in self.cht_items:
+            items.append((ch["desc"][:46], ch["enable"], False))
+
+        self.cht_sel = max(0, min(self.cht_sel, len(items) - 1))
+        y0, rh = 66, 34
+        start = max(0, self.cht_sel - 8)
+        for vis, i in enumerate(range(start, min(len(items), start + 10))):
+            lbl, en, is_act = items[i]
+            sel = (i == self.cht_sel)
+            ry = y0 + vis * rh
+            self.rect(ox + 18, ry, self.pw - 36, rh - 4, pal["accent"] if sel else pal["card"])
+            fg = pal["accent_ink"] if sel else pal["ink"]
+            self.draw_text(self.f_sm, lbl, ox + 32, ry + 7, fg, 440)
+            if not is_act:
+                self.draw_text(self.f_sm, "ON" if en else "OFF", ox + self.pw - 76, ry + 7,
+                               pal["accent_ink"] if sel else (pal["accent"] if en else pal["dim"]))
+
+        self.draw_text(self.f_sm, self.cht_status, ox + 22, self.h - 28, pal["dim"], self.pw - 44)
+
+    def adjust_setting(self, direction: int) -> None:
+        rows = self.settings_rows()
+        _lbl, _val, key = rows[self.set_sel]
+        if key == "swap":
+            self.settings["swap"] = not self.settings.get("swap", False)
+        elif key == "theme":
+            order = ["auto", "dark", "light"]
+            cur = self.settings.get("theme", "auto")
+            self.settings["theme"] = order[(order.index(cur) + direction) % 3]
+        elif key in ("compute_shader", "interlace_half", "frame_skip", "dsp", "use_bios"):
+            self.settings[key] = not self.settings.get(key, key in ("compute_shader", "dsp"))
+        elif key == "cd_vol":
+            self.settings["cd_vol"] = max(0, min(150, int(self.settings.get("cd_vol", 100)) + direction * 25))
+        elif key == "sfx_vol":
+            self.settings["sfx_vol"] = max(0, min(150, int(self.settings.get("sfx_vol", 100)) + direction * 25))
+        elif key == "language":
+            self.settings["language"] = (int(self.settings.get("language", 0)) + direction) % len(LANGS)
+        elif key == "dl_covers":
+            boxart.download_all_missing_async(self.games, on_done=lambda n: setattr(self, "cover_dirty", True))
+        elif key == "reset":
+            self.settings.clear()
+            self.settings.update({"theme": "auto", "swap": False, "compute_shader": True, "dsp": True, "cd_vol": 100, "sfx_vol": 100})
 
     def handle_key(self, code: int, down: bool) -> None:
-        if code == 314:  # SELECT
-            self.select_held = down
-            if down:
-                order = ["auto", "dark", "light"]
-                cur = self.settings.get("theme", "auto")
-                self.settings["theme"] = order[(order.index(cur) + 1) % 3]
-            return
         if not down:
             return
         games = self.visible_games()
-        if code == 310:  # L1
+        if self.view == 1:  # Settings
+            rows = self.settings_rows()
+            if code == 544:
+                self.set_sel = (self.set_sel - 1) % len(rows)
+            elif code == 545:
+                self.set_sel = (self.set_sel + 1) % len(rows)
+            elif code == 546:
+                self.adjust_setting(-1)
+            elif code in (547, 305, 315):
+                self.adjust_setting(1)
+            elif code in (304, 307):
+                self.view = 0
+            return
+
+        if self.view == 2:  # Cheats
+            total = 2 + len(self.cht_items)
+            if code == 544:
+                self.cht_sel = (self.cht_sel - 1) % total
+            elif code == 545:
+                self.cht_sel = (self.cht_sel + 1) % total
+            elif code in (304, 312):
+                self.view = 0
+            elif code in (305, 315) and games:
+                stem = games[self.sel]["name"]
+                if self.cht_sel == 0:
+                    matches = cheats_mod.find_remote_matches(stem)
+                    if matches:
+                        p = cheats_mod.download_cht(matches[0])
+                        self.load_game_cheats(stem)
+                    else:
+                        self.cht_status = "No .cht match in libretro-database for this title"
+                elif self.cht_sel == 1:
+                    if self.cht_file:
+                        en = {c["idx"]: False for c in self.cht_items}
+                        cheats_mod.write_cht_enables(self.cht_file, en)
+                        self.load_game_cheats(stem)
+                        self.cht_status = "All cheats turned OFF"
+                else:
+                    idx = self.cht_sel - 2
+                    if 0 <= idx < len(self.cht_items) and self.cht_file:
+                        item = self.cht_items[idx]
+                        item["enable"] = not item["enable"]
+                        cheats_mod.write_cht_enables(self.cht_file, {item["idx"]: item["enable"]})
+            return
+
+        # Library view
+        if code == 310:
             self.tab = (self.tab + 2) % 3
             self.sel = 0
-        elif code == 311:  # R1
+        elif code == 311:
             self.tab = (self.tab + 1) % 3
             self.sel = 0
-        elif code == 546 and games:  # LEFT
+        elif code == 546 and games:
             self.sel = (self.sel - 1) % len(games)
-        elif code == 547 and games:  # RIGHT
+        elif code == 547 and games:
             self.sel = (self.sel + 1) % len(games)
-        elif code == 544 and games:  # UP
+        elif code == 544 and games:
             self.sel = max(0, self.sel - 4)
-        elif code == 545 and games:  # DOWN
+        elif code == 545 and games:
             self.sel = min(len(games) - 1, self.sel + 4)
-        elif code == 308 and games:  # Y = favorite
+        elif code == 308 and games:
             p = games[self.sel]["path"]
             favs = set(self.state.get("favorites", []))
             if p in favs:
@@ -425,12 +589,15 @@ class DualLibrary:
             else:
                 favs.add(p)
             self.state["favorites"] = sorted(favs)
-        elif code == 307:  # X = swap game screen
-            self.settings["swap"] = not self.settings.get("swap", False)
-        elif code in (305, 315) and games:  # A / Start = play
+        elif code == 307:  # X = Settings
+            self.view = 1
+        elif code == 312 and games:  # L2 = Cheats
+            self.load_game_cheats(games[self.sel]["name"])
+            self.view = 2
+        elif code in (305, 315) and games:  # A / Start = Play
             self.chosen = games[self.sel]["path"]
             self.running = False
-        elif code == 304:  # B = quit
+        elif code == 304:  # B = Exit app
             self.running = False
 
     def run(self):
@@ -440,7 +607,6 @@ class DualLibrary:
             while self.poll_ev(ev):
                 pass
             if self.ev_fd is not None and select.select([self.ev_fd], [], [], 0.08)[0]:
-                import struct
                 data = os.read(self.ev_fd, 4096)
                 for off in range(0, len(data) - 23, 24):
                     _sec, _usec, etype, code, val = struct.unpack_from("qqHHi", data, off)
@@ -457,57 +623,67 @@ class DualLibrary:
 
 def main() -> int:
     USER.mkdir(parents=True, exist_ok=True)
-    for sub in ("config", "saves", "states", "screenshots", "logs", ".yabasanshiro"):
+    for sub in ("config", "saves", "states", "screenshots", "logs", "boxart", ".yabasanshiro/cheats"):
         (USER / sub).mkdir(parents=True, exist_ok=True)
 
     log = USER / "logs" / ("run-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S") + ".log")
     settings_path = USER / "config" / "scubasaturn.json"
     state_path = USER / "config" / "library_state.json"
-    settings = load_json(settings_path, {"theme": "auto", "swap": False, "compute_shader": True})
+    settings = load_json(settings_path, {"theme": "auto", "swap": False, "compute_shader": True, "dsp": True, "cd_vol": 100, "sfx_vol": 100})
     state = load_json(state_path, {"recent": [], "favorites": []})
 
     bl = BacklightGuard()
     log_line(log, f"ScubaSaturn launch {datetime.datetime.now().isoformat()}")
 
     try:
-        games = scan_games()
-        lib = DualLibrary(games, state, settings)
-        chosen = lib.run()
-        save_json(settings_path, settings)
-        save_json(state_path, state)
-        if not chosen:
-            log_line(log, "Exited from library")
-            return 0
+        while True:
+            games = scan_games()
+            lib = DualLibrary(games, state, settings)
+            chosen = lib.run()
+            save_json(settings_path, settings)
+            save_json(state_path, state)
+            if not chosen:
+                log_line(log, "Exited from library")
+                return 0
 
-        rec = [p for p in state.get("recent", []) if p != chosen]
-        rec.insert(0, chosen)
-        state["recent"] = rec[:20]
-        save_json(state_path, state)
+            rom_stem = Path(chosen).stem
+            write_yaba_config(rom_stem, settings)
 
-        env = dict(os.environ)
-        env["HOME"] = str(USER)
-        env["SDL_VIDEODRIVER"] = "offscreen"
-        env["SDL_BANANA_PANELS"] = "side"
-        env["SDL_BANANA_TOP"] = os.environ.get("BANANA_TOP", "DSI-2")
-        env["SDL_VIDEO_EGL_DRIVER"] = "libEGL.so.1"
-        env["SDL_VIDEO_GL_DRIVER"] = "libGLESv2.so.2"
-        env["SCUBA_STATS"] = "1"
-        if settings.get("swap", False):
-            env["SCUBA_SWAP"] = "1"
-        else:
-            env.pop("SCUBA_SWAP", None)
-        th = settings.get("theme", "auto")
-        if th in ("light", "dark"):
-            env["SCUBA_THEME"] = th
-        else:
-            env.pop("SCUBA_THEME", None)
+            rec = [p for p in state.get("recent", []) if p != chosen]
+            rec.insert(0, chosen)
+            state["recent"] = rec[:20]
+            save_json(state_path, state)
 
-        cmd = [str(HERE / "scubasaturn"), "-i", chosen, "-r", "3", "-nf"]
-        log_line(log, "Running: " + " ".join(cmd))
-        with log.open("a", encoding="utf-8") as lf:
-            proc = subprocess.run(cmd, env=env, stdout=lf, stderr=subprocess.STDOUT)
-        log_line(log, f"EXIT={proc.returncode}")
-        return proc.returncode
+            env = dict(os.environ)
+            env["HOME"] = str(USER)
+            env["SDL_VIDEODRIVER"] = "offscreen"
+            env["SDL_BANANA_PANELS"] = "side"
+            env["SDL_BANANA_TOP"] = os.environ.get("BANANA_TOP", "DSI-2")
+            env["SDL_VIDEO_EGL_DRIVER"] = "libEGL.so.1"
+            env["SDL_VIDEO_GL_DRIVER"] = "libGLESv2.so.2"
+            env["SCUBA_STATS"] = "1"
+            if settings.get("swap", False):
+                env["SCUBA_SWAP"] = "1"
+            else:
+                env.pop("SCUBA_SWAP", None)
+            th = settings.get("theme", "auto")
+            if th in ("light", "dark"):
+                env["SCUBA_THEME"] = th
+            else:
+                env.pop("SCUBA_THEME", None)
+
+            cmd = [str(HERE / "scubasaturn"), "-i", chosen, "-r", "3"]
+            if not settings.get("frame_skip", False):
+                cmd.append("-nf")
+            if settings.get("use_bios", False):
+                b = find_bios()
+                if b:
+                    cmd += ["-b", b]
+
+            log_line(log, "Running: " + " ".join(cmd))
+            with log.open("a", encoding="utf-8") as lf:
+                proc = subprocess.run(cmd, env=env, stdout=lf, stderr=subprocess.STDOUT)
+            log_line(log, f"EXIT={proc.returncode} (returning to library)")
     except Exception as exc:
         log_line(log, f"ERROR: {exc}")
         return 1
