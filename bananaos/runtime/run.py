@@ -334,12 +334,20 @@ class DualLibrary:
     def visible_games(self) -> list:
         favs = set(self.state.get("favorites", []))
         rec = self.state.get("recent", [])
+        pt = self.state.get("playtime", {})
         if self.tab == 2:
-            return [g for g in self.games if g["path"] in favs]
-        if self.tab == 1:
+            lst = [g for g in self.games if g["path"] in favs]
+        elif self.tab == 1:
             by_path = {g["path"]: g for g in self.games}
-            return [by_path[p] for p in rec if p in by_path]
-        return self.games
+            lst = [by_path[p] for p in rec if p in by_path]
+        else:
+            lst = list(self.games)
+        so = self.settings.get("sort", "name")
+        if so == "playtime" and self.tab != 1:
+            lst.sort(key=lambda g: -int(pt.get(g["path"], 0)))
+        elif so == "name" and self.tab != 1:
+            lst.sort(key=lambda g: g["name"].lower())
+        return lst
 
     def get_cover_tex(self, rom_stem: str):
         if self.cover_dirty:
@@ -409,6 +417,13 @@ class DualLibrary:
             ("CD Music Volume", f"{self.settings.get('cd_vol', 100)}%", "cd_vol"),
             ("SFX Volume", f"{self.settings.get('sfx_vol', 100)}%", "sfx_vol"),
             ("Button Layout", "Classic Arc" if int(self.settings.get("layout_preset", 0)) == 1 else "RG DS Default", "layout_preset"),
+            ("Analog Deadzone", f"{int(self.settings.get('deadzone', 35))}%", "deadzone"),
+            ("Save Slot Count", str(int(self.settings.get("slot_count", 10))), "slot_count"),
+            ("Auto-Save on Exit", "On" if self.settings.get("auto_save", False) else "Off", "auto_save"),
+            ("Auto-Load on Start", "On" if self.settings.get("auto_load", False) else "Off", "auto_load"),
+            ("Performance Profile", self.settings.get("perf_profile", "balanced").capitalize(), "perf_profile"),
+            ("RAM Cartridge", self.settings.get("cart", "4mb").upper(), "cart"),
+            ("Sort Order", self.settings.get("sort", "name").capitalize(), "sort"),
             ("System Language", LANGS[int(self.settings.get("language", 0)) % len(LANGS)], "language"),
             ("BIOS Mode", bios_state, "use_bios"),
             ("Controller Test", "Open", "ctrl_test"),
@@ -509,7 +524,9 @@ class DualLibrary:
             self.draw_text(self.f_sm, info, ox + 148, 138, pal["dim"])
             self.draw_text(self.f_sm, "Favorite: " + ("Yes" if g["path"] in favs else "No"), ox + 148, 162, pal["dim"])
             bios = "Found" if find_bios() else "HLE"
-            self.draw_text(self.f_sm, f"BIOS: {bios}", ox + 148, 184, pal["dim"])
+            secs = int(self.state.get("playtime", {}).get(g["path"], 0))
+            mins = secs // 60
+            self.draw_text(self.f_sm, f"BIOS: {bios}   |   Played: {mins} min", ox + 148, 184, pal["dim"])
 
         # Action row: Settings / Cheats
         self.rect(ox + 16, 228, 296, 62, pal["card"])
@@ -730,6 +747,32 @@ class DualLibrary:
             self.settings["sfx_vol"] = max(0, min(150, int(self.settings.get("sfx_vol", 100)) + direction * 25))
         elif key == "layout_preset":
             self.settings["layout_preset"] = 1 if int(self.settings.get("layout_preset", 0)) == 0 else 0
+        elif key == "deadzone":
+            opts = [20, 30, 35, 45, 55]
+            cur = int(self.settings.get("deadzone", 35))
+            idx = opts.index(cur) if cur in opts else 2
+            self.settings["deadzone"] = opts[(idx + direction) % len(opts)]
+        elif key == "slot_count":
+            opts = [5, 10, 20]
+            cur = int(self.settings.get("slot_count", 10))
+            idx = opts.index(cur) if cur in opts else 1
+            self.settings["slot_count"] = opts[(idx + direction) % len(opts)]
+        elif key in ("auto_save", "auto_load"):
+            self.settings[key] = not self.settings.get(key, False)
+        elif key == "perf_profile":
+            order = ["balanced", "performance"]
+            cur = self.settings.get("perf_profile", "balanced")
+            self.settings["perf_profile"] = order[(order.index(cur) + direction) % 2]
+        elif key == "cart":
+            order = ["4mb", "1mb", "none"]
+            cur = self.settings.get("cart", "4mb")
+            idx = order.index(cur) if cur in order else 0
+            self.settings["cart"] = order[(idx + direction) % 3]
+        elif key == "sort":
+            order = ["name", "playtime"]
+            cur = self.settings.get("sort", "name")
+            idx = order.index(cur) if cur in order else 0
+            self.settings["sort"] = order[(idx + direction) % 2]
         elif key == "language":
             self.settings["language"] = (int(self.settings.get("language", 0)) + direction) % len(LANGS)
         elif key == "ctrl_test":
@@ -1040,6 +1083,71 @@ class DualLibrary:
         return self.chosen
 
 
+def apply_perf_profile(profile: str) -> None:
+    gov = "performance" if profile == "performance" else "schedutil"
+    for p in (
+        "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor",
+        "/sys/class/devfreq/fde60000.gpu/governor",
+    ):
+        try:
+            Path(p).write_text(gov)
+        except OSError:
+            pass
+
+
+def show_error_screen(code: int, log_path: Path) -> None:
+    """Readable error screen if scubasaturn exits unexpectedly."""
+    try:
+        tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-6:]
+    except OSError:
+        tail = ["Could not read log file."]
+    try:
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        os.environ["SDL_BANANA_PANELS"] = "side"
+        sdl = c.CDLL("libSDL2-2.0.so.0")
+        ttf = c.CDLL("libSDL2_ttf-2.0.so.0")
+        P, I = c.c_void_p, c.c_int
+
+        class Color(c.Structure):
+            _fields_ = [("r", c.c_uint8), ("g", c.c_uint8), ("b", c.c_uint8), ("a", c.c_uint8)]
+
+        class Rect(c.Structure):
+            _fields_ = [("x", I), ("y", I), ("w", I), ("h", I)]
+
+        sdl.SDL_Init(0x20)
+        ttf.TTF_Init()
+        win = sdl.SDL_CreateWindow(b"ScubaSaturn Error", 0, 0, 1280, 480, 1)
+        r = sdl.SDL_CreateRenderer(win, -1, 1) or sdl.SDL_CreateRenderer(win, -1, 0)
+        ttf.TTF_OpenFont.restype = P
+        font = ttf.TTF_OpenFont(FONT_PATH, 18)
+        ttf.TTF_RenderUTF8_Blended.restype = P
+        ttf.TTF_RenderUTF8_Blended.argtypes = [P, c.c_char_p, Color]
+        sdl.SDL_CreateTextureFromSurface.restype = P
+        sdl.SDL_SetRenderDrawColor(r, 24, 18, 22, 255)
+        sdl.SDL_RenderClear(r)
+        y = 80
+        lines = [f"ScubaSaturn exited with code {code}", f"Log: {log_path}", ""] + [l[:70] for l in tail]
+        for ln in lines:
+            if not font or not ln:
+                y += 28
+                continue
+            s = ttf.TTF_RenderUTF8_Blended(font, ln.encode("utf-8"), Color(244, 240, 231, 255))
+            if s:
+                t = sdl.SDL_CreateTextureFromSurface(r, s)
+                sdl.SDL_FreeSurface(s)
+                tw, th = I(), I()
+                sdl.SDL_QueryTexture(t, None, None, c.byref(tw), c.byref(th))
+                sdl.SDL_RenderCopy(r, t, None, c.byref(Rect(40, y, tw.value, th.value)))
+                sdl.SDL_DestroyTexture(t)
+            y += 30
+        sdl.SDL_RenderPresent(r)
+        time.sleep(3.5)
+        ttf.TTF_Quit()
+        sdl.SDL_Quit()
+    except Exception:
+        pass
+
+
 def merge_overrides(settings: dict) -> None:
     ov = USER / "config" / "scuba_overrides.conf"
     if not ov.is_file():
@@ -1111,6 +1219,18 @@ def main() -> int:
             else:
                 env.pop("SCUBA_FPS_OVERLAY", None)
             env["SCUBA_LAYOUT"] = str(int(settings.get("layout_preset", 0)))
+            env["SCUBA_DEADZONE"] = str(int(settings.get("deadzone", 35)))
+            env["SCUBA_SLOTS"] = str(int(settings.get("slot_count", 10)))
+            env["SCUBA_CART"] = str(settings.get("cart", "4mb"))
+            if settings.get("auto_save", False):
+                env["SCUBA_AUTO_SAVE"] = "1"
+            else:
+                env.pop("SCUBA_AUTO_SAVE", None)
+            if settings.get("auto_load", False):
+                env["SCUBA_AUTO_LOAD"] = "1"
+            else:
+                env.pop("SCUBA_AUTO_LOAD", None)
+            apply_perf_profile(settings.get("perf_profile", "balanced"))
             cv = boxart.cover_path(rom_stem)
             if cv.is_file():
                 env["SCUBA_COVER"] = str(cv)
@@ -1131,11 +1251,18 @@ def main() -> int:
                     cmd += ["-b", b]
 
             log_line(log, "Running: " + " ".join(cmd))
+            t_start = time.time()
             with log.open("a", encoding="utf-8") as lf:
                 proc = subprocess.run(cmd, env=env, stdout=lf, stderr=subprocess.STDOUT)
-            log_line(log, f"EXIT={proc.returncode} (returning to library)")
+            elapsed = max(0, int(time.time() - t_start))
+            pt = state.setdefault("playtime", {})
+            pt[chosen] = int(pt.get(chosen, 0)) + elapsed
+            save_json(state_path, state)
+            log_line(log, f"EXIT={proc.returncode} elapsed={elapsed}s (returning to library)")
             merge_overrides(settings)
             save_json(settings_path, settings)
+            if proc.returncode not in (0, -15, -2):
+                show_error_screen(proc.returncode, log)
     except Exception as exc:
         log_line(log, f"ERROR: {exc}")
         return 1

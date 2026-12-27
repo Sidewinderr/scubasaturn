@@ -24,6 +24,7 @@ public:
     // 0 = RG DS Default (Y=A, B=B, A=C, L1=X, X=Y, R1=Z, L2=L, R2=R)
     // 1 = Classic Arc   (X=A, Y=B, B=C, L1=X, A=Y, R1=Z, L2=L, R2=R)
     int layout_preset = 0;
+    float deadzone = 0.35f;
 
     // Last button event for live Controller Test view
     int last_code = -1;
@@ -112,8 +113,8 @@ public:
                     float cx = 0.5f * (ax_min_ + ax_max_);
                     float half = 0.5f * (ax_max_ - ax_min_);
                     float nx = (half > 1.0f) ? ((float)ev.value - cx) / half : 0.0f;
-                    bool want_l = (nx < -0.35f);
-                    bool want_r = (nx >  0.35f);
+                    bool want_l = (nx < -deadzone);
+                    bool want_r = (nx >  deadzone);
                     if (want_l != stick_l_) {
                         stick_l_ = want_l;
                         if (menu_open) { if (want_l && menu_key_out) *menu_key_out = BTN_DPAD_LEFT; }
@@ -128,8 +129,8 @@ public:
                     float cy = 0.5f * (ay_min_ + ay_max_);
                     float half = 0.5f * (ay_max_ - ay_min_);
                     float ny = (half > 1.0f) ? ((float)ev.value - cy) / half : 0.0f;
-                    bool want_u = (ny < -0.35f);
-                    bool want_d = (ny >  0.35f);
+                    bool want_u = (ny < -deadzone);
+                    bool want_d = (ny >  deadzone);
                     if (want_u != stick_u_) {
                         stick_u_ = want_u;
                         if (menu_open) { if (want_u && menu_key_out) *menu_key_out = BTN_DPAD_UP; }

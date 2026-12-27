@@ -187,6 +187,7 @@ public:
     std::string save_dir;
     std::string game_id;
     int slot = 0;
+    int slot_count = 10;
     int disc_idx = 0;
     int disc_total = 1;
     int cheats_active = 0;
@@ -347,8 +348,8 @@ public:
         dirty_ = true;
         if (act == ACT_NONE) return ACT_NONE;
 
-        if (act == ACT_SLOT_PREV) { slot = (slot + 9) % 10; clear_confirm(); return ACT_NONE; }
-        if (act == ACT_SLOT_NEXT) { slot = (slot + 1) % 10; clear_confirm(); return ACT_NONE; }
+        if (act == ACT_SLOT_PREV) { int sc = std::max(1, slot_count); slot = (slot + sc - 1) % sc; clear_confirm(); return ACT_NONE; }
+        if (act == ACT_SLOT_NEXT) { int sc = std::max(1, slot_count); slot = (slot + 1) % sc; clear_confirm(); return ACT_NONE; }
         if (act == ACT_LOAD && hardcore) { show_notice("Hardcore: Load disabled"); return ACT_NONE; }
         if (act == ACT_FASTFWD && hardcore) { show_notice("Hardcore: FFWD disabled"); return ACT_NONE; }
         if (act == ACT_CHEATS && hardcore) { show_notice("Hardcore: Cheats disabled"); return ACT_NONE; }

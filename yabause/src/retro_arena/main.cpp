@@ -560,6 +560,11 @@ int yabauseinit()
   //yinit.cdcoretype = CDCORE_DEFAULT;
   yinit.cdcoretype = CDCORE_ISO;
   yinit.carttype = CART_DRAM32MBIT;
+  if (const char *ct = getenv("SCUBA_CART")) {
+    if (strcmp(ct, "1mb") == 0) yinit.carttype = CART_DRAM8MBIT;
+    else if (strcmp(ct, "none") == 0) yinit.carttype = CART_NONE;
+    else yinit.carttype = CART_DRAM32MBIT;
+  }
 
   /* The Saturn clock follows the host wall clock, as on hardware. */
   yinit.clocksync = 0;
@@ -984,6 +989,22 @@ int main(int argc, char** argv)
   if (getenv("SCUBA_LAYOUT")) {
     g_scuba_joy.layout_preset = atoi(getenv("SCUBA_LAYOUT"));
   }
+  if (getenv("SCUBA_DEADZONE")) {
+    int dz = atoi(getenv("SCUBA_DEADZONE"));
+    if (dz >= 15 && dz <= 70) g_scuba_joy.deadzone = dz / 100.0f;
+  }
+  if (getenv("SCUBA_SLOTS")) {
+    int sc = atoi(getenv("SCUBA_SLOTS"));
+    if (sc >= 3 && sc <= 20) g_scuba_dash.slot_count = sc;
+  }
+  if (getenv("SCUBA_AUTO_LOAD") && strcmp(getenv("SCUBA_AUTO_LOAD"), "1") == 0 && !RA_HardcoreActive()) {
+    char asf[512];
+    snprintf(asf, sizeof(asf), "%s/%s_auto.yss", s_savepath, cdip ? cdip->itemnum : "GAME");
+    struct stat st;
+    if (stat(asf, &st) == 0 && YabLoadState(asf) == 0) {
+      g_scuba_dash.show_notice("Auto-loaded last state", 2.0);
+    }
+  }
   if (g_scuba_panel_w > 0) {
     if (g_scuba_panel_x != 0) g_scuba_top_touch.open_device();
     g_scuba_menu.rom_name = gtitle;
@@ -1142,6 +1163,11 @@ int main(int argc, char** argv)
           pr.setBool("cheat " + std::to_string(tg), new_en);
           ScubaRefreshMenuCheats();
         } else if (mid == scuba::MA_QUIT) {
+          if (getenv("SCUBA_AUTO_SAVE") && strcmp(getenv("SCUBA_AUTO_SAVE"), "1") == 0) {
+            char asf[512];
+            snprintf(asf, sizeof(asf), "%s/%s_auto.yss", s_savepath, cdip ? cdip->itemnum : "GAME");
+            YabSaveState(asf);
+          }
           ScubaSaveOverrides();
           return true;
         }
@@ -1151,6 +1177,11 @@ int main(int argc, char** argv)
 
   while(true) {
     if (g_scuba_terminate) {
+      if (getenv("SCUBA_AUTO_SAVE") && strcmp(getenv("SCUBA_AUTO_SAVE"), "1") == 0) {
+        char asf[512];
+        snprintf(asf, sizeof(asf), "%s/%s_auto.yss", s_savepath, cdip ? cdip->itemnum : "GAME");
+        YabSaveState(asf);
+      }
       if (getenv("SCUBA_STATS")) {
         fprintf(stderr, "[SCUBA] SIGTERM received, flushing backup RAM and exiting...\n");
         fflush(stderr);
