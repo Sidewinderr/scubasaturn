@@ -16,6 +16,7 @@ import select
 import struct
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 import boxart
@@ -179,6 +180,14 @@ class DualLibrary:
         self.cht_filter = ""   # "", ":on", ":off"
         self.cht_page = 0
         self.ar_input = ""
+        self.update_status = ""
+        self.update_busy = False
+        self.app_version = "0.1.0"
+        try:
+            self.app_version = (HERE / "VERSION").read_text().strip() or "0.1.0"
+        except OSError:
+            pass
+        self.logo_tex = None
         self.tabs = ["All", "Recent", "Favorites"]
         self.running = True
         self.chosen = None
@@ -249,6 +258,9 @@ class DualLibrary:
         self.f_title = open_font(FONT_PATH, 24)
         self.f_med = open_font(FONT_PATH, 18)
         self.f_sm = open_font(FONT_PATH, 14)
+        icon_p = HERE / "icon.png"
+        if self.img_load_tex and icon_p.is_file():
+            self.logo_tex = self.img_load_tex(self.r, str(icon_p).encode("utf-8"))
 
         self.ev_fd = None
         self.ax_min, self.ax_max = -32768, 32767
@@ -321,14 +333,15 @@ class DualLibrary:
             th = detect_theme()
         if th == "light":
             return {
-                "bg": (238, 234, 224), "card": (255, 252, 246), "border": (200, 194, 182),
-                "ink": (32, 30, 39), "dim": (108, 102, 110), "accent": (210, 138, 0),
-                "accent_ink": (255, 255, 255),
+                "bg": (236, 233, 224), "card": (255, 253, 248), "border": (196, 192, 182),
+                "ink": (20, 26, 36), "dim": (98, 106, 118), "accent": (214, 144, 0),
+                "accent_ink": (255, 255, 255), "ring": (14, 138, 196),
             }
+        # Matched to ScubaSaturn logo: deep ocean navy + Saturn ring cyan + banana gold
         return {
-            "bg": (18, 18, 24), "card": (30, 30, 40), "border": (64, 60, 74),
-            "ink": (244, 240, 231), "dim": (152, 148, 162), "accent": (245, 184, 40),
-            "accent_ink": (23, 23, 28),
+            "bg": (11, 22, 34), "card": (19, 34, 52), "border": (38, 66, 94),
+            "ink": (244, 246, 248), "dim": (142, 162, 184), "accent": (245, 184, 40),
+            "accent_ink": (14, 22, 32), "ring": (56, 189, 248),
         }
 
     def visible_games(self) -> list:
@@ -428,6 +441,7 @@ class DualLibrary:
             ("BIOS Mode", bios_state, "use_bios"),
             ("Controller Test", "Open", "ctrl_test"),
             ("System Info", "Open", "sys_info"),
+            ("Check for Updates", "Busy..." if self.update_busy else "GitHub", "update"),
             ("Download Missing Covers", "Run", "dl_covers"),
             ("Reset Settings to Default", "Run", "reset"),
         ]
@@ -445,11 +459,19 @@ class DualLibrary:
             self.page = 0
 
         # === TOP PANEL (left half, x=0): 4x2 game grid ===
-        self.rect(12, 10, self.pw - 24, 44, pal["card"])
-        self.rect(20, 17, 56, 30, pal["accent"])
-        self.draw_text(self.f_med, "SAT", 30, 21, pal["accent_ink"])
-        self.draw_text(self.f_title, "ScubaSaturn", 86, 17, pal["ink"])
-        self.draw_text(self.f_sm, f"{len(games)} games", self.pw - 110, 24, pal["dim"])
+        self.rect(12, 10, self.pw - 24, 50, pal["card"])
+        self.rect(12, 10, self.pw - 24, 50, pal["border"], fill=False)
+        self.rect(12, 58, self.pw - 24, 2, pal["ring"])
+        if self.logo_tex:
+            self.rcopy(self.r, self.logo_tex, None, c.byref(self.R(20, 15, 40, 40)))
+        else:
+            self.rect(20, 20, 52, 30, pal["accent"])
+            self.draw_text(self.f_med, "SAT", 28, 24, pal["accent_ink"])
+        self.draw_text(self.f_title, "ScubaSaturn", 70, 19, pal["ink"])
+        self.rect(236, 23, 62, 24, pal["bg"])
+        self.rect(236, 23, 62, 24, pal["border"], fill=False)
+        self.draw_text(self.f_sm, f"v{self.app_version}", 246, 27, pal["ring"])
+        self.draw_text(self.f_sm, f"{len(games)} games", self.pw - 108, 27, pal["dim"])
 
         cols, rows = 4, 2
         cw, ch, gx, gy = 142, 168, 12, 12
@@ -539,8 +561,11 @@ class DualLibrary:
 
         # Large Play button
         self.rect(ox + 16, 312, self.pw - 32, 74, pal["accent"])
+        self.rect(ox + 16, 384, self.pw - 32, 3, pal["ring"])
         self.draw_text(self.f_title, "A   PLAY GAME", ox + self.pw // 2 - 84, 334, pal["accent_ink"])
 
+        if self.update_status:
+            self.draw_text(self.f_sm, self.update_status, ox + 20, self.h - 52, pal["ring"], self.pw - 40)
         self.draw_text(self.f_sm, "B: Exit   X: Settings   L2: Cheats   Y: Favorite", ox + 116, self.h - 28, pal["dim"])
 
     def draw_settings(self, ox: int, pal: dict) -> None:
@@ -779,6 +804,8 @@ class DualLibrary:
             self.view = 3
         elif key == "sys_info":
             self.view = 4
+        elif key == "update" and not self.update_busy:
+            self.run_update_async()
         elif key == "dl_covers":
             boxart.download_all_missing_async(self.games, on_done=lambda n: setattr(self, "cover_dirty", True))
         elif key == "reset":
@@ -793,6 +820,34 @@ class DualLibrary:
             317: "L3", 318: "R3",
             544: "D-UP", 545: "D-DOWN", 546: "D-LEFT", 547: "D-RIGHT",
         }.get(code, f"KEY_{code}")
+
+    def run_update_async(self) -> None:
+        self.update_busy = True
+        self.update_status = "Checking GitHub for updates..."
+
+        def worker():
+            try:
+                upd = str(HERE / "scubasaturn_update.py")
+                r = subprocess.run([sys.executable, upd, "--check"], capture_output=True, text=True, timeout=25)
+                out = (r.stdout or "").strip()
+                if "RESULT update " in out:
+                    self.update_status = "Downloading & verifying update..."
+                    r2 = subprocess.run([sys.executable, upd, "--install"], capture_output=True, text=True, timeout=90)
+                    out2 = (r2.stdout or "").strip()
+                    if r2.returncode == 0 and "RESULT installed " in out2:
+                        self.update_status = "Updated! Restart ScubaSaturn to apply."
+                    else:
+                        self.update_status = out2.replace("RESULT error 0 ", "")[:64] or "Update failed"
+                elif "RESULT uptodate " in out:
+                    self.update_status = f"Up to date (v{self.app_version})"
+                else:
+                    self.update_status = out.replace("RESULT error 0 ", "")[:64] or "Check failed"
+            except Exception as exc:
+                self.update_status = f"Update error: {str(exc)[:48]}"
+            finally:
+                self.update_busy = False
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def handle_key(self, code: int, down: bool) -> None:
         self.last_btn_code = code

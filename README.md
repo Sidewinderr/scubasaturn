@@ -93,7 +93,24 @@ Requires the Bootlin `aarch64--glibc--stable-2025.08-1` toolchain, CMake `3.31.6
 
 ## Installing on BananaOS
 
-Copy `bananaos/Install-ScubaSaturn.sh` to `/data/store/tiles` and run it from **Apps**. (No BIOS, ROMs, or cover art are included in the repository or releases.)
+### Option 1: One-file installer (Recommended)
+1. Download [`Install-ScubaSaturn.sh`](https://github.com/Sidewinderr/scubasaturn/releases/latest/download/Install-ScubaSaturn.sh) (or from `bananaos/Install-ScubaSaturn.sh` in this repository).
+2. Copy it into `/data/store/tiles/` on your RG DS (via Banana share / SD card / SSH).
+3. Launch **Apps → Install-ScubaSaturn** on the handheld.
+   - Downloads the latest release from GitHub, verifies **SHA-256**, installs under `/data/banana/scubasaturn/`, adds the **ScubaSaturn** tile with icon, and removes itself.
+4. Put your Saturn games (`.chd`, `.cue`, `.iso`, `.m3u`) in `/data/roms/saturn/`.
+5. *(Optional)* Put a Saturn BIOS (`saturn_bios.bin`, `sega_101.bin`, or `mpr-17933.bin`) in `/data/bios/`. HLE BIOS is active by default if no BIOS is present.
+
+### Option 2: Updating
+Open **ScubaSaturn → Settings → Check for Updates**. It checks GitHub Releases, verifies SHA-256, keeps the previous version for rollback, and preserves all saves and settings under `/data/banana/scubasaturn/userdata/`.
+
+### Option 3: Manual install
+Download `scubasaturn-0.1.0-bananaos-aarch64.tar.gz` and its `.sha256` from the [Releases](https://github.com/Sidewinderr/scubasaturn/releases/latest) page, verify the checksum, extract, and run:
+```bash
+python3 runtime/0.1.0/scubasaturn_update.py --setup .
+```
+
+*(No BIOS, ROMs, saves, or cover art are included in the repository or releases.)*
 
 ---
 
