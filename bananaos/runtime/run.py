@@ -165,11 +165,14 @@ class DualLibrary:
         self.state = state
         self.settings = settings
         self.tab = 0       # 0=All, 1=Recent, 2=Favorites
-        self.view = 0      # 0=Library, 1=Settings, 2=Cheats
+        self.view = 0      # 0=Library, 1=Settings, 2=Cheats, 3=CtrlTest, 4=SysInfo
         self.sel = 0
         self.page = 0
         self.set_sel = 0
         self.cht_sel = 0
+        self.last_btn = "Press any button..."
+        self.last_btn_code = -1
+        self.last_btn_down = False
         self.cht_items = []
         self.cht_file = None
         self.cht_status = ""
@@ -389,6 +392,8 @@ class DualLibrary:
             ("Button Layout", "Classic Arc" if int(self.settings.get("layout_preset", 0)) == 1 else "RG DS Default", "layout_preset"),
             ("System Language", LANGS[int(self.settings.get("language", 0)) % len(LANGS)], "language"),
             ("BIOS Mode", bios_state, "use_bios"),
+            ("Controller Test", "Open", "ctrl_test"),
+            ("System Info", "Open", "sys_info"),
             ("Download Missing Covers", "Run", "dl_covers"),
             ("Reset Settings to Default", "Run", "reset"),
         ]
@@ -451,6 +456,10 @@ class DualLibrary:
             self.draw_settings(ox, pal)
         elif self.view == 2:
             self.draw_cheats(ox, pal, games)
+        elif self.view == 3:
+            self.draw_ctrl_test(ox, pal)
+        elif self.view == 4:
+            self.draw_sys_info(ox, pal)
         else:
             self.draw_details(ox, pal, games, favs)
 
@@ -558,6 +567,66 @@ class DualLibrary:
 
         self.draw_text(self.f_sm, self.cht_status, ox + 22, self.h - 28, pal["dim"], self.pw - 44)
 
+    def draw_ctrl_test(self, ox: int, pal: dict) -> None:
+        self.rect(ox + 16, 12, self.pw - 32, 46, pal["card"])
+        self.draw_text(self.f_title, "Controller Test", ox + 30, 19, pal["ink"])
+        self.rect(ox + self.pw - 122, 18, 96, 34, pal["bg"])
+        self.rect(ox + self.pw - 122, 18, 96, 34, pal["border"], fill=False)
+        self.draw_text(self.f_sm, "B: BACK", ox + self.pw - 102, 26, pal["ink"])
+
+        self.rect(ox + 16, 76, self.pw - 32, 150, pal["card"])
+        self.rect(ox + 16, 76, self.pw - 32, 150, pal["border"], fill=False)
+        self.draw_text(self.f_sm, "Last Button Event (press Select+B or tap BACK to exit)", ox + 34, 96, pal["dim"])
+        if self.last_btn_code >= 0:
+            st = "DOWN" if self.last_btn_down else "UP"
+            txt = f"{self.last_btn}  (evdev {self.last_btn_code})  {st}"
+        else:
+            txt = self.last_btn
+        self.draw_text(self.f_title, txt, ox + 34, 146, pal["accent"], self.pw - 68)
+
+        preset = "Classic Arc" if int(self.settings.get("layout_preset", 0)) == 1 else "RG DS Default"
+        mapping = "X=A  Y=B  B=C  L1=X  A=Y  R1=Z  L2=L  R2=R" if preset == "Classic Arc" else "Y=A  B=B  A=C  L1=X  X=Y  R1=Z  L2=L  R2=R"
+        self.rect(ox + 16, 248, self.pw - 32, 150, pal["card"])
+        self.draw_text(self.f_med, f"Active Layout: {preset}", ox + 34, 268, pal["ink"])
+        self.draw_text(self.f_sm, mapping, ox + 34, 306, pal["accent"])
+        self.draw_text(self.f_sm, "F: In-Game Menu   |   Select+Start: Quit", ox + 34, 338, pal["dim"])
+        self.draw_text(self.f_sm, "Select+R2: Fast Forward   |   Select+Up/Down: Brightness", ox + 34, 364, pal["dim"])
+
+    def draw_sys_info(self, ox: int, pal: dict) -> None:
+        self.rect(ox + 16, 12, self.pw - 32, 46, pal["card"])
+        self.draw_text(self.f_title, "System Information", ox + 30, 19, pal["ink"])
+        self.rect(ox + self.pw - 122, 18, 96, 34, pal["bg"])
+        self.rect(ox + self.pw - 122, 18, 96, 34, pal["border"], fill=False)
+        self.draw_text(self.f_sm, "B: BACK", ox + self.pw - 102, 26, pal["ink"])
+
+        def read_sys(p: str) -> str:
+            try:
+                return Path(p).read_text().strip()
+            except OSError:
+                return "n/a"
+
+        ver = read_sys(str(HERE / "VERSION"))
+        cpu_gov = read_sys("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
+        gpu_gov = read_sys("/sys/class/devfreq/fde60000.gpu/governor")
+        bios = find_bios()
+        bios_txt = Path(bios).name if bios else "Not found (HLE active)"
+        rows = [
+            ("Version", f"ScubaSaturn {ver}"),
+            ("GPU Driver", "Mali-G52 r1 (Panfrost GLES 3.1)"),
+            ("CPU Governor", cpu_gov),
+            ("GPU Governor", gpu_gov),
+            ("Games found", str(len(self.games))),
+            ("BIOS", bios_txt[:34]),
+            ("ROMs Path", str(ROMS)),
+            ("Userdata Path", str(USER)),
+            ("License", "GPL-2.0-or-later"),
+        ]
+        self.rect(ox + 16, 72, self.pw - 32, 386, pal["card"])
+        for i, (k, v) in enumerate(rows):
+            ry = 90 + i * 39
+            self.draw_text(self.f_sm, k, ox + 34, ry, pal["dim"])
+            self.draw_text(self.f_sm, v, ox + 210, ry, pal["ink"], self.pw - 242)
+
     def adjust_setting(self, direction: int) -> None:
         rows = self.settings_rows()
         _lbl, _val, key = rows[self.set_sel]
@@ -583,13 +652,37 @@ class DualLibrary:
             self.settings["layout_preset"] = 1 if int(self.settings.get("layout_preset", 0)) == 0 else 0
         elif key == "language":
             self.settings["language"] = (int(self.settings.get("language", 0)) + direction) % len(LANGS)
+        elif key == "ctrl_test":
+            self.view = 3
+        elif key == "sys_info":
+            self.view = 4
         elif key == "dl_covers":
             boxart.download_all_missing_async(self.games, on_done=lambda n: setattr(self, "cover_dirty", True))
         elif key == "reset":
             self.settings.clear()
             self.settings.update({"theme": "auto", "swap": False, "compute_shader": True, "dsp": True, "cd_vol": 100, "sfx_vol": 100})
 
+    def btn_name(self, code: int) -> str:
+        return {
+            304: "B", 305: "A", 307: "X", 308: "Y",
+            310: "L1", 311: "R1", 312: "L2", 313: "R2",
+            314: "SELECT", 315: "START", 316: "F / MODE",
+            317: "L3", 318: "R3",
+            544: "D-UP", 545: "D-DOWN", 546: "D-LEFT", 547: "D-RIGHT",
+        }.get(code, f"KEY_{code}")
+
     def handle_key(self, code: int, down: bool) -> None:
+        self.last_btn_code = code
+        self.last_btn_down = down
+        self.last_btn = self.btn_name(code)
+        if self.view == 3:  # Controller Test
+            if down and code == 304:
+                self.view = 1
+            return
+        if self.view == 4:  # System Info
+            if down and code in (304, 305, 315):
+                self.view = 1
+            return
         if not down:
             return
         games = self.visible_games()
@@ -674,6 +767,10 @@ class DualLibrary:
 
     def handle_touch_tap(self, px: int, py: int) -> None:
         games = self.visible_games()
+        if self.view in (3, 4):  # Controller Test / System Info
+            if py < 60:
+                self.view = 1
+            return
         if self.view == 1:  # Settings
             if py < 60:
                 self.view = 0
