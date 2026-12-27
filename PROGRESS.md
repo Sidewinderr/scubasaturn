@@ -1,0 +1,27 @@
+# ScubaSaturn Progress
+
+Dual-screen Sega Saturn emulator for the Anbernic RG DS running BananaOS (Linux, Panfrost GLES 3.1), based on `yabasanshiro-pirry` (`381d4ad`).
+
+Everything (UI, docs, logs, commits) is in **English**.
+
+## Milestones
+
+- [x] **Step 0 — Reference study**: Cloned and inspected `yabasanshiro-pirry` (`381d4ad`), `yabasanshiro-pirry-release` (`c53fa35`), `BananaLinux` (`644f9793`), `easycast` (`5b5982c1a`), `easypsp` (`3c9d36cf82`), and `Peel` (`49615e1`). Verified `systems.conf` has no Saturn entry at `644f9793`, audited `ygles.c` unscissored clears, verified `0002-banana-zero-copy-panels.patch` behavior, and inspected Peel/EasyPSP screenshots.
+- [ ] **M0 — Single-panel Panfrost baseline**: Unmodified `yabasanshiro-pirry` cross-compiled with `-mcpu=cortex-a55` and run on one panel on Panfrost. Report `ldd`, GL renderer string, shader compile log, speed, and VDP1 fps (compute shader on/off).
+- [ ] **M1 — 1280×480 two-panel window**: Game on top, test pattern + touch test below. Measure speed cost against M0 (target <2%).
+- [ ] **M2 — Core integration & lifecycle**: ALSA 48 kHz audio, controls, backup RAM, save states, multi-disc `.m3u`, sleep/resume (`SIGSTOP`/`SIGCONT`), `SIGTERM` flush (<5 s), `/data` layout.
+- [ ] **M3 — In-game touch dashboard**: 640×480 EasyPSP/EasyCast-style dashboard, ≥64 px targets, 2.4 s two-tap confirm, disc switch, Hardcore rules, light/dark themes.
+- [ ] **M4 — Peel-style library & per-game settings**: 4×2 grid, L/R tabs (All/Recent/Favorites), `.m3u` single entry, Play button, button-only and touch-only UX.
+- [ ] **M5 — Remapping, screen swap, themes, RetroAchievements, error recovery**.
+- [ ] **M6 — Installer, updater, English README with screenshots, release archive + SHA-256**.
+
+## Host Environment Notes
+
+- Cross-toolchain: Bootlin `aarch64--glibc--stable-2025.08-1` (installed locally in `toolchain/`, gitignored).
+- CMake: `3.31.6` (installed locally in `toolchain/`, gitignored).
+- `gh` CLI: not yet installed on build host (needed only for final GitHub step).
+
+## Blockers / Waiting On
+
+- RG DS SSH address (to verify installed BananaOS version, `systems.conf`, SDL2 zero-copy patch, and pull `sysroot/` headers & libraries for M0 build).
+- Test game selection from `tested-games-fps-vdp1.md` (including sub-60 games such as Burning Rangers, D-Xhird, Battle Arena Toshinden URA).

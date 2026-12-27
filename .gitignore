@@ -1,20 +1,37 @@
-yabause/src/android/res/values/security.xml
-/.gradle/
-/local.properties
-.DS_Store
-*.iml
-build/
-/*build/
-**/*build/*
-*.a
-*.so
-*.swp
-yabause/*build*/*
-yabause/ax86_64/*
-yabause/src/qt/firebase_cpp_sdk/*
-yabause/src/android/.settings/*
-yabause/src/android/app/.settings/*
+# Local reference clones (never commit)
+/refs/
 
-# Local build directories and binaries
-build*/
-yaba-*
+# Local build toolchain, sysroot, outputs
+/toolchain/
+/sysroot/
+/build/
+/dist/
+
+# Logs, secrets, local SSH details
+*.log
+*.env
+.env
+*.key
+*.pem
+ssh_host.txt
+
+# BIOS, ROMs, saves, states, screenshots
+*.bin
+*.chd
+*.cue
+*.iso
+*.m3u
+*.yss
+*.sav
+*.srm
+*.cht
+/data/
+/userdata/
+/screenshots/
+
+# Editor / OS junk
+.DS_Store
+*.swp
+*~
+__pycache__/
+*.pyc
