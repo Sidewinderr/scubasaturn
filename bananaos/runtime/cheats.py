@@ -31,6 +31,42 @@ def list_local(rom_stem: str) -> list:
     return [p for p in sorted(CHEAT_DIR.glob("*.cht")) if norm_key(p.stem) == gk]
 
 
+def list_all_local() -> list:
+    if not CHEAT_DIR.is_dir():
+        return []
+    return [p for p in sorted(CHEAT_DIR.glob("*.cht"))]
+
+
+def filter_cheats(items: list, query: str) -> list:
+    if not query:
+        return list(items)
+    q = query.strip().lower()
+    if q == ":on":
+        return [c for c in items if c.get("enable")]
+    if q == ":off":
+        return [c for c in items if not c.get("enable")]
+    return [c for c in items if q in c.get("desc", "").lower() or q in c.get("code", "").lower()]
+
+
+def validate_ar_code(code: str) -> str:
+    """Normalize and validate Saturn Action Replay code (e.g. '160FF000 0000')."""
+    s = re.sub(r"[^0-9A-Fa-f\s+]", "", code or "").upper()
+    s = re.sub(r"\s+", " ", s).strip()
+    if not s:
+        return ""
+    parts = [p.strip() for p in s.split("+") if p.strip()]
+    norm = []
+    for p in parts:
+        hx = re.sub(r"\s+", "", p)
+        if len(hx) == 12:
+            norm.append(f"{hx[:8]} {hx[8:]}")
+        elif len(hx) == 8:
+            norm.append(f"{hx[:8]} 0000")
+        else:
+            return ""
+    return "+".join(norm)
+
+
 def fetch_index(force: bool = False) -> list:
     CHEAT_DIR.mkdir(parents=True, exist_ok=True)
     if CACHE_IDX.is_file() and not force:

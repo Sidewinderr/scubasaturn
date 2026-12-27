@@ -34,7 +34,9 @@ extern "C" {
 #include <signal.h>
 #include <stdio.h>
 #include "scuba_input.h"
+#include "scuba_touch.h"
 static ScubaJoypad g_scuba_joy;
+static ScubaTopTouch g_scuba_top_touch;
 static std::atomic<int> g_scuba_touch_down(0);
 static std::atomic<int> g_scuba_touch_x(320);
 static std::atomic<int> g_scuba_touch_y(240);
@@ -132,6 +134,8 @@ extern "C" {
 extern "C" void VDP2SetFrameLimit(int mode);
 static scuba::Dashboard g_scuba_dash;
 static scuba::InGameMenu g_scuba_menu;
+static scuba::FpsOverlay g_scuba_fps_overlay;
+static std::string g_scuba_cheat_file;
 static int g_scuba_win_w = 1280;
 static int g_scuba_win_h = 480;
 static bool g_scuba_m3_screenshot_req = false;
@@ -372,18 +376,112 @@ static void ScubaCycleFastForward()
   }
 }
 
+static void ScubaSaveOverrides() {
+  FILE *f = fopen("/data/banana/scubasaturn/userdata/config/scuba_overrides.conf", "w");
+  if (!f) return;
+  fprintf(f, "swap=%d\n", g_scuba_panel_x != 0 ? 1 : 0);
+  fprintf(f, "aspect=%d\n", g_keep_aspect_rate);
+  fprintf(f, "resolution=%d\n", g_resolution_mode);
+  fprintf(f, "frame_skip=%d\n", g_frame_skip ? 1 : 0);
+  fprintf(f, "fps_overlay=%d\n", g_scuba_fps_overlay.enabled ? 1 : 0);
+  fprintf(f, "interlace_half=%d\n", g_interlace_half_menu ? 1 : 0);
+  fprintf(f, "theme=%s\n", g_scuba_dash.light_theme ? "light" : "dark");
+  fprintf(f, "cd_vol=%d\n", g_scuba_menu.cd_vol);
+  fprintf(f, "sfx_vol=%d\n", g_scuba_menu.sfx_vol);
+  fprintf(f, "dsp=%d\n", g_scsp_dsp_off == 0 ? 1 : 0);
+  fprintf(f, "layout_preset=%d\n", g_scuba_joy.layout_preset);
+  fprintf(f, "compute_shader=%d\n", g_scuba_menu.compute_shader ? 1 : 0);
+  fprintf(f, "language=%d\n", g_scuba_menu.sys_lang);
+  fclose(f);
+}
+
+static void ScubaRefreshMenuCheats() {
+  g_scuba_menu.cheats.clear();
+  g_scuba_menu.cheat_file_name = g_scuba_cheat_file;
+  int count = 0;
+  cheatlist_struct *list = CheatGetList(&count);
+  int active = 0;
+  int last_g = -999;
+  for (int i = 0; i < count; ++i) {
+    int g = list[i].group >= 0 ? list[i].group : i;
+    if (g != last_g) {
+      last_g = g;
+      scuba::CheatEntry e;
+      e.group = g;
+      e.desc = (list[i].desc && list[i].desc[0]) ? list[i].desc : ("Cheat " + std::to_string(g));
+      e.enabled = (list[i].enable != 0);
+      if (e.enabled) active++;
+      g_scuba_menu.cheats.push_back(e);
+    }
+  }
+  g_scuba_dash.cheats_active = active;
+  g_scuba_menu.mark_dirty();
+  g_scuba_dash.mark_dirty();
+}
+
+static void ScubaSyncMenuState() {
+  g_scuba_menu.light_theme = g_scuba_dash.light_theme;
+  g_scuba_menu.swapped = (g_scuba_panel_x != 0);
+  g_scuba_menu.hardcore = RA_HardcoreActive();
+  g_scuba_menu.slot = g_scuba_dash.slot;
+  g_scuba_menu.dsp_on = (g_scsp_dsp_off == 0);
+  g_scuba_menu.interlace_half = (g_interlace_half_menu != 0);
+  g_scuba_menu.muted = g_scuba_dash.muted;
+  g_scuba_menu.ff_mode = g_scuba_ff_mode.load();
+  g_scuba_menu.frame_skip = (g_frame_skip != 0);
+  g_scuba_menu.fps_overlay = g_scuba_fps_overlay.enabled;
+  g_scuba_menu.aspect = g_keep_aspect_rate;
+  g_scuba_menu.resolution = g_resolution_mode;
+  g_scuba_menu.layout_preset = g_scuba_joy.layout_preset;
+  {
+    Preference pr(cdpath);
+    g_scuba_menu.compute_shader = pr.getBool("Use compute shader", true);
+    g_scuba_menu.sys_lang = pr.getIntGlobal("system language", 0);
+  }
+  g_scuba_menu.disc_total = std::max(1, (int)g_scuba_discs.size());
+  ScubaRefreshMenuCheats();
+}
+
+static void ScubaMaybeUnmute() {
+  if (!g_scuba_dash.muted && !g_scuba_dash.paused && !g_scuba_dash.fastfwd && !g_scuba_menu.open) {
+    ScspUnMuteAudio(1);
+  }
+}
+
 void YuiSwapBuffers(void)
 {
-  static int s_ff_skip = 0;
+  static std::atomic<int64_t> s_last_present_ns(0);
+  static int64_t s_ff_log_ns = 0;
+  static int s_ff_swaps = 0;
   int ff = g_scuba_ff_mode.load();
   if (ff > 0) {
-    int stride = (ff == 1) ? 2 : (ff == 2) ? 3 : 4;
-    if ((s_ff_skip++ % stride) != 0) {
-      /* Bypass BP_GBM_Present() 60 Hz vblank wait on intermediate frames. */
+    /* Time-pace presents to ~60 Hz wall-clock while emulation runs uncapped.
+       Call glFlush() on skipped presents so Panfrost drains queued draws and
+       never stalls on static scenes or CD-wait loops. */
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    int64_t now_ns = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+    int64_t min_dt_ns = (ff == 1) ? 16000000LL : (ff == 2) ? 20000000LL : 25000000LL;
+    int64_t prev_ns = s_last_present_ns.load();
+    if (prev_ns > 0 && (now_ns - prev_ns) < min_dt_ns && now_ns >= prev_ns) {
+      glFlush();
       return;
     }
+    s_last_present_ns.store(now_ns);
+    s_ff_swaps++;
+    if (getenv("SCUBA_STATS")) {
+      if (s_ff_log_ns == 0) s_ff_log_ns = now_ns;
+      else if (now_ns - s_ff_log_ns >= 1000000000LL) {
+        fprintf(stderr, "[SCUBA_FF_SWAP] mode=%d swaps=%d/s\n", ff, s_ff_swaps);
+        fflush(stderr);
+        s_ff_swaps = 0;
+        s_ff_log_ns = now_ns;
+      }
+    }
   } else {
-    s_ff_skip = 0;
+    s_last_present_ns.store(0);
+    s_ff_log_ns = 0;
+    s_ff_swaps = 0;
   }
   if (g_scuba_panel_w > 0) {
     int dash_x = (g_scuba_panel_x == 0) ? g_scuba_panel_w : 0;
@@ -392,6 +490,9 @@ void YuiSwapBuffers(void)
     g_scuba_dash.vdp1_fps = g_scuba_vdp1_fps;
     g_scuba_dash.hardcore = RA_HardcoreActive();
     g_scuba_dash.draw_gl(g_scuba_win_w, g_scuba_win_h, dash_x);
+    if (g_scuba_fps_overlay.enabled) {
+      g_scuba_fps_overlay.draw_gl(g_scuba_panel_x, g_scuba_panel_h, g_scuba_emu_fps, g_scuba_target_fps, g_scuba_vdp1_fps);
+    }
   }
   SDL_GL_SwapWindow(wnd);
   SetOSDToggle(g_EnagleFPS);
@@ -476,6 +577,11 @@ int yabauseinit()
   //yinit.cdcoretype = CDCORE_DEFAULT;
   yinit.cdcoretype = CDCORE_ISO;
   yinit.carttype = CART_DRAM32MBIT;
+  if (const char *ct = getenv("SCUBA_CART")) {
+    if (strcmp(ct, "1mb") == 0) yinit.carttype = CART_DRAM8MBIT;
+    else if (strcmp(ct, "none") == 0) yinit.carttype = CART_NONE;
+    else yinit.carttype = CART_DRAM32MBIT;
+  }
 
   /* The Saturn clock follows the host wall clock, as on hardware. */
   yinit.clocksync = 0;
@@ -588,6 +694,7 @@ int yabauseinit()
     }
     if (!best.empty()) {
       int count = 0, last = -2;
+      g_scuba_cheat_file = best;
       CheatLoadCht((dir + best).c_str());
       cheatlist_struct *list = CheatGetList(&count);
       for (int i = 0; list != NULL && i < count; i++) {
@@ -724,8 +831,8 @@ int main(int argc, char** argv)
   }
 
   
-  /* .m3u playlist (multi-disc games): load the first disc. "Next Disc" in
-     the menu switches to the following ones. */
+  /* .m3u playlist (multi-disc games): collect all discs and load the first. */
+  g_scuba_discs.clear();
   {
     std::string path_str(cdpath);
     std::string lower_name = path_str;
@@ -734,7 +841,8 @@ int main(int argc, char** argv)
       FILE *fm = fopen(cdpath, "r");
       if (fm != NULL) {
         char line_buf[512];
-        std::string first_name;
+        size_t sl = path_str.find_last_of('/');
+        std::string base_dir = (sl == std::string::npos) ? std::string("") : path_str.substr(0, sl + 1);
         for (;;) {
           if (fgets(line_buf, sizeof(line_buf), fm) == NULL) break;
           std::string z(line_buf);
@@ -745,24 +853,25 @@ int main(int argc, char** argv)
           size_t a0 = z.find_first_not_of(" \t");
           z = z.substr(a0);
           if (z[0] == '#') continue;
-          first_name = z;
-          break;
+          std::string full = (z[0] == '/') ? z : (base_dir + z);
+          g_scuba_discs.push_back(full);
         }
         fclose(fm);
-        if (!first_name.empty()) {
-          std::string goal = first_name;
-          if (goal[0] != '/') {
-            size_t sl = path_str.find_last_of('/');
-            goal = (sl == std::string::npos ? std::string("") : path_str.substr(0, sl + 1)) + first_name;
-          }
-          strncpy(cdpath, goal.c_str(), sizeof(cdpath) - 1);
+        if (!g_scuba_discs.empty()) {
+          strncpy(cdpath, g_scuba_discs[0].c_str(), sizeof(cdpath) - 1);
           cdpath[sizeof(cdpath) - 1] = 0;
+          if (getenv("SCUBA_STATS")) {
+            fprintf(stderr, "[SCUBA_M3U] Loaded %zu discs; first=%s\n", g_scuba_discs.size(), g_scuba_discs[0].c_str());
+            fflush(stderr);
+          }
         } else {
           fprintf(stderr, "%s contains no disc\n", cdpath);
         }
       } else {
         fprintf(stderr, "cannot read %s\n", cdpath);
       }
+    } else {
+      g_scuba_discs.push_back(path_str);
     }
   }
 
@@ -891,8 +1000,35 @@ int main(int argc, char** argv)
     if (sl != std::string::npos) gtitle = gtitle.substr(sl + 1);
     size_t dot = gtitle.find_last_of('.');
     if (dot != std::string::npos && dot > 0) gtitle = gtitle.substr(0, dot);
+  if (getenv("SCUBA_FPS_OVERLAY") && strcmp(getenv("SCUBA_FPS_OVERLAY"), "1") == 0) {
+    g_scuba_fps_overlay.enabled = true;
+  }
+  if (getenv("SCUBA_LAYOUT")) {
+    g_scuba_joy.layout_preset = atoi(getenv("SCUBA_LAYOUT"));
+  }
+  if (getenv("SCUBA_DEADZONE")) {
+    int dz = atoi(getenv("SCUBA_DEADZONE"));
+    if (dz >= 15 && dz <= 70) g_scuba_joy.deadzone = dz / 100.0f;
+  }
+  if (getenv("SCUBA_SLOTS")) {
+    int sc = atoi(getenv("SCUBA_SLOTS"));
+    if (sc >= 3 && sc <= 20) g_scuba_dash.slot_count = sc;
+  }
+  if (getenv("SCUBA_AUTO_LOAD") && strcmp(getenv("SCUBA_AUTO_LOAD"), "1") == 0 && !RA_HardcoreActive()) {
+    char asf[512];
+    snprintf(asf, sizeof(asf), "%s/%s_auto.yss", s_savepath, cdip ? cdip->itemnum : "GAME");
+    struct stat st;
+    if (stat(asf, &st) == 0 && YabLoadState(asf) == 0) {
+      g_scuba_dash.show_notice("Auto-loaded last state", 2.0);
+    }
+  }
+  if (g_scuba_panel_w > 0) {
+    if (g_scuba_panel_x != 0) g_scuba_top_touch.open_device();
+    g_scuba_menu.rom_name = gtitle;
     g_scuba_dash.init(gtitle, s_savepath, std::max(1, (int)g_scuba_discs.size()));
     if (cdip && cdip->itemnum[0]) g_scuba_dash.game_id = cdip->itemnum;
+    ScubaRefreshMenuCheats();
+  }
   } else {
     VIDCore->Resize(0, 0, width, height, 1, p->getInt("Aspect rate", 0));
   }
@@ -946,8 +1082,123 @@ int main(int argc, char** argv)
   int frame_cont = 0;
   int event_count = 0;
   bool scuba_select_held = false;
+  auto handle_menu_action = [&](int mid) -> bool {
+        if (mid == scuba::MA_NONE) return false;
+        if (mid == scuba::MA_RESUME) {
+          g_scuba_menu.set_open(false);
+          ScubaMaybeUnmute();
+        } else if (mid == scuba::MA_SAVE_STATE) {
+          g_scuba_m3_save_req = true;
+          g_scuba_menu.set_open(false);
+          ScubaMaybeUnmute();
+        } else if (mid == scuba::MA_LOAD_STATE) {
+          g_scuba_m3_load_req = true;
+          g_scuba_menu.set_open(false);
+          ScubaMaybeUnmute();
+        } else if (mid == scuba::MA_RESET) {
+          YabauseReset();
+          RA_OnReset(cheats_on());
+          g_scuba_menu.set_open(false);
+          ScubaMaybeUnmute();
+        } else if (mid == scuba::MA_SWAP_SCREENS) {
+          int pw = g_scuba_panel_w > 0 ? g_scuba_panel_w : 640;
+          g_scuba_panel_x = g_scuba_menu.swapped ? pw : 0;
+          if (g_scuba_panel_x != 0) g_scuba_top_touch.open_device();
+          VIDCore->Resize(g_scuba_panel_x, 0, pw, g_scuba_panel_h > 0 ? g_scuba_panel_h : 480, 1, g_keep_aspect_rate);
+        } else if (mid == scuba::MA_ASPECT) {
+          g_keep_aspect_rate = g_scuba_menu.aspect;
+          int pw = g_scuba_panel_w > 0 ? g_scuba_panel_w : 640;
+          VIDCore->Resize(g_scuba_panel_x, 0, pw, g_scuba_panel_h > 0 ? g_scuba_panel_h : 480, 1, g_keep_aspect_rate);
+          Preference pr(cdpath); pr.setInt("Aspect rate", g_keep_aspect_rate);
+        } else if (mid == scuba::MA_RESOLUTION) {
+          g_resolution_mode = g_scuba_menu.resolution;
+          Preference pr(cdpath); pr.setInt("Resolution", g_resolution_mode);
+          g_scuba_dash.show_notice("Restart game for resolution", 2.4);
+        } else if (mid == scuba::MA_FRAMESKIP) {
+          g_frame_skip = g_scuba_menu.frame_skip ? 1 : 0;
+          if (g_frame_skip) EnableAutoFrameSkip(); else DisableAutoFrameSkip();
+        } else if (mid == scuba::MA_FPS_OVERLAY) {
+          g_scuba_fps_overlay.enabled = g_scuba_menu.fps_overlay;
+        } else if (mid == scuba::MA_THEME) {
+          g_scuba_dash.light_theme = g_scuba_menu.light_theme;
+          g_scuba_dash.mark_dirty();
+        } else if (mid == scuba::MA_CD_VOL) {
+          ScspSetCddaVolume(g_scuba_menu.cd_vol);
+        } else if (mid == scuba::MA_SFX_VOL) {
+          ScspSetSfxVolume(g_scuba_menu.sfx_vol);
+        } else if (mid == scuba::MA_DSP) {
+          g_scsp_dsp_off = g_scuba_menu.dsp_on ? 0 : 1;
+        } else if (mid == scuba::MA_MUTE) {
+          g_scuba_dash.muted = g_scuba_menu.muted;
+          if (g_scuba_dash.muted) ScspMuteAudio(1);
+          else ScubaMaybeUnmute();
+        } else if (mid == scuba::MA_FF_CYCLE) {
+          ScubaCycleFastForward();
+          g_scuba_menu.ff_mode = g_scuba_ff_mode.load();
+        } else if (mid == scuba::MA_LAYOUT) {
+          g_scuba_joy.layout_preset = g_scuba_menu.layout_preset;
+        } else if (mid == scuba::MA_INTERLACE_HALF) {
+          g_interlace_half_menu = g_scuba_menu.interlace_half ? 1 : 0;
+        } else if (mid == scuba::MA_COMPUTE_SHADER) {
+          Preference pr(cdpath);
+          pr.setBool("Use compute shader", g_scuba_menu.compute_shader);
+          g_scuba_dash.show_notice("Restart game for compute shader", 2.4);
+        } else if (mid == scuba::MA_SYS_LANG) {
+          Preference pr(cdpath);
+          pr.setIntGlobal("system language", g_scuba_menu.sys_lang);
+          g_scuba_dash.show_notice("Restart game for language", 2.4);
+        } else if (mid == scuba::MA_OPEN_TRAY) {
+          Cs2ForceOpenTray();
+          g_scuba_dash.show_notice("CD Tray opened", 2.0);
+        } else if (mid == scuba::MA_CHEAT_ALL_OFF) {
+          int count = 0;
+          cheatlist_struct *list = CheatGetList(&count);
+          Preference pr(cdpath);
+          for (int i = 0; i < count; ++i) {
+            int g = list[i].group >= 0 ? list[i].group : i;
+            CheatEnableGroup(g, 0);
+            pr.setBool("cheat " + std::to_string(g), false);
+          }
+          ScubaRefreshMenuCheats();
+          g_scuba_dash.show_notice("All cheats OFF", 1.8);
+        } else if (mid == scuba::MA_CHEAT_TOGGLE && !RA_HardcoreActive()) {
+          int tg = g_scuba_menu.cheat_toggle_group;
+          bool new_en = false;
+          for (auto &c : g_scuba_menu.cheats) {
+            if (c.group == tg) { new_en = !c.enabled; break; }
+          }
+          if (new_en && !g_scuba_menu.cheat_auto_saved) {
+            char sf[512];
+            snprintf(sf, sizeof(sf), "%s/%s_pre_cheat.yss", s_savepath, cdip ? cdip->itemnum : "GAME");
+            YabSaveState(sf);
+            g_scuba_menu.cheat_auto_saved = true;
+            g_scuba_dash.show_notice("Auto-saved before cheat", 2.0);
+          }
+          CheatEnableGroup(tg, new_en ? 1 : 0);
+          if (new_en) RA_CheatsUsed();
+          Preference pr(cdpath);
+          pr.setBool("cheat " + std::to_string(tg), new_en);
+          ScubaRefreshMenuCheats();
+        } else if (mid == scuba::MA_QUIT) {
+          if (getenv("SCUBA_AUTO_SAVE") && strcmp(getenv("SCUBA_AUTO_SAVE"), "1") == 0) {
+            char asf[512];
+            snprintf(asf, sizeof(asf), "%s/%s_auto.yss", s_savepath, cdip ? cdip->itemnum : "GAME");
+            YabSaveState(asf);
+          }
+          ScubaSaveOverrides();
+          return true;
+        }
+        ScubaSaveOverrides();
+        return false;
+      };
+
   while(true) {
     if (g_scuba_terminate) {
+      if (getenv("SCUBA_AUTO_SAVE") && strcmp(getenv("SCUBA_AUTO_SAVE"), "1") == 0) {
+        char asf[512];
+        snprintf(asf, sizeof(asf), "%s/%s_auto.yss", s_savepath, cdip ? cdip->itemnum : "GAME");
+        YabSaveState(asf);
+      }
       if (getenv("SCUBA_STATS")) {
         fprintf(stderr, "[SCUBA] SIGTERM received, flushing backup RAM and exiting...\n");
         fflush(stderr);
@@ -958,8 +1209,15 @@ int main(int argc, char** argv)
       return 0;
     }
     {
+
       int mkey = -1;
       int act = g_scuba_joy.poll(getenv("SCUBA_STATS") != nullptr, g_scuba_menu.open, &mkey);
+      if (g_scuba_menu.open && g_scuba_joy.last_code >= 0) {
+        g_scuba_menu.last_btn_code = g_scuba_joy.last_code;
+        g_scuba_menu.last_btn_name = ScubaJoypad::button_name(g_scuba_joy.last_code);
+        g_scuba_menu.last_btn_down = g_scuba_joy.last_down;
+        if (g_scuba_menu.view == scuba::MV_CONTROLS) g_scuba_menu.mark_dirty();
+      }
       if (act & 2) {
         RA_Shutdown();
         YabauseDeInit();
@@ -968,60 +1226,60 @@ int main(int argc, char** argv)
       }
       if (act & 1) {
         bool opening = !g_scuba_menu.open;
-        g_scuba_menu.set_open(opening);
+        g_scuba_menu.set_open(opening, scuba::MV_MAIN);
         if (opening) {
-          g_scuba_menu.light_theme = g_scuba_dash.light_theme;
-          g_scuba_menu.swapped = (g_scuba_panel_x != 0);
-          g_scuba_menu.hardcore = RA_HardcoreActive();
-          g_scuba_menu.slot = g_scuba_dash.slot;
-          g_scuba_menu.dsp_on = (g_scsp_dsp_off == 0);
-          g_scuba_menu.interlace_half = (g_interlace_half_menu != 0);
+          ScubaSyncMenuState();
           ScspMuteAudio(1);
-        } else if (!g_scuba_dash.muted && !g_scuba_dash.paused && !g_scuba_dash.fastfwd) {
-          ScspUnMuteAudio(1);
+        } else {
+          ScubaMaybeUnmute();
         }
       }
       if (act & 4) ScubaAdjustBrightness(+10);
       if (act & 8) ScubaAdjustBrightness(-10);
       if (act & 16) ScubaCycleFastForward();
       if (g_scuba_menu.open && mkey >= 0) {
-        int mid = g_scuba_menu.on_button(mkey);
-        if (mid == scuba::MI_RESUME) {
-          g_scuba_menu.set_open(false);
-          if (!g_scuba_dash.muted && !g_scuba_dash.paused && !g_scuba_dash.fastfwd) ScspUnMuteAudio(1);
-        } else if (mid == scuba::MI_SAVE_STATE) {
-          g_scuba_m3_save_req = true;
-          g_scuba_menu.set_open(false);
-          if (!g_scuba_dash.muted && !g_scuba_dash.paused && !g_scuba_dash.fastfwd) ScspUnMuteAudio(1);
-        } else if (mid == scuba::MI_LOAD_STATE) {
-          g_scuba_m3_load_req = true;
-          g_scuba_menu.set_open(false);
-          if (!g_scuba_dash.muted && !g_scuba_dash.paused && !g_scuba_dash.fastfwd) ScspUnMuteAudio(1);
-        } else if (mid == scuba::MI_RESET) {
-          YabauseReset();
-          RA_OnReset(cheats_on());
-          g_scuba_menu.set_open(false);
-          if (!g_scuba_dash.muted && !g_scuba_dash.paused && !g_scuba_dash.fastfwd) ScspUnMuteAudio(1);
-        } else if (mid == scuba::MI_SWAP_SCREENS) {
-          int pw = g_scuba_panel_w > 0 ? g_scuba_panel_w : 640;
-          g_scuba_panel_x = g_scuba_menu.swapped ? pw : 0;
-          Preference pr(cdpath);
-          VIDCore->Resize(g_scuba_panel_x, 0, pw, g_scuba_panel_h > 0 ? g_scuba_panel_h : 480, 1, pr.getInt("Aspect rate", 0));
-        } else if (mid == scuba::MI_THEME) {
-          g_scuba_dash.light_theme = g_scuba_menu.light_theme;
-        } else if (mid == scuba::MI_CD_VOL) {
-          ScspSetCddaVolume(g_scuba_menu.cd_vol);
-        } else if (mid == scuba::MI_SFX_VOL) {
-          ScspSetSfxVolume(g_scuba_menu.sfx_vol);
-        } else if (mid == scuba::MI_DSP) {
-          g_scsp_dsp_off = g_scuba_menu.dsp_on ? 0 : 1;
-        } else if (mid == scuba::MI_INTERLACE_HALF) {
-          g_interlace_half_menu = g_scuba_menu.interlace_half ? 1 : 0;
-        } else if (mid == scuba::MI_QUIT) {
+        if (handle_menu_action(g_scuba_menu.on_button(mkey))) {
           RA_Shutdown();
           YabauseDeInit();
           GlCleanShutdown();
           return 0;
+        }
+      }
+      if (g_scuba_panel_x != 0 && g_scuba_top_touch.active()) {
+        ScubaTopTouch::Event tev = g_scuba_top_touch.poll();
+        if (tev.valid) {
+          scuba::DashAction dact = g_scuba_dash.on_touch(tev.down, tev.x, tev.y);
+          if (dact == scuba::ACT_PAUSE) {
+            g_scuba_dash.paused = !g_scuba_dash.paused;
+            if (g_scuba_dash.paused) ScspMuteAudio(1); else ScubaMaybeUnmute();
+            g_scuba_dash.show_notice(g_scuba_dash.paused ? "Paused" : "Resumed", 1.2);
+          } else if (dact == scuba::ACT_FASTFWD) {
+            ScubaCycleFastForward();
+          } else if (dact == scuba::ACT_MUTE) {
+            g_scuba_dash.muted = !g_scuba_dash.muted;
+            if (g_scuba_dash.muted) ScspMuteAudio(1); else ScubaMaybeUnmute();
+            g_scuba_dash.show_notice(g_scuba_dash.muted ? "Muted" : "Unmuted", 1.2);
+          } else if (dact == scuba::ACT_MENU) {
+            bool opening = !g_scuba_menu.open || g_scuba_menu.view != scuba::MV_MAIN;
+            g_scuba_menu.set_open(opening, scuba::MV_MAIN);
+            if (opening) { ScubaSyncMenuState(); ScspMuteAudio(1); } else ScubaMaybeUnmute();
+          } else if (dact == scuba::ACT_CHEATS) {
+            bool opening = !g_scuba_menu.open || g_scuba_menu.view != scuba::MV_CHEATS;
+            g_scuba_menu.set_open(opening, scuba::MV_CHEATS);
+            if (opening) { ScubaSyncMenuState(); ScspMuteAudio(1); } else ScubaMaybeUnmute();
+          } else if (dact == scuba::ACT_SAVE) {
+            g_scuba_m3_save_req = true;
+          } else if (dact == scuba::ACT_LOAD) {
+            g_scuba_m3_load_req = true;
+          } else if (dact == scuba::ACT_SCREENSHOT) {
+            g_scuba_m3_screenshot_req = true;
+          } else if (dact == scuba::ACT_NEXT_DISC && g_scuba_discs.size() > 1) {
+            g_scuba_dash.disc_idx = (g_scuba_dash.disc_idx + 1) % (int)g_scuba_discs.size();
+            Cs2ForceOpenTray();
+            Cs2ForceCloseTray(CDCORE_ISO, g_scuba_discs[g_scuba_dash.disc_idx].c_str());
+            RA_OnDiscChanged();
+            g_scuba_dash.show_notice("Disc changed", 2.0);
+          }
         }
       }
     }
@@ -1219,6 +1477,19 @@ int main(int argc, char** argv)
         int fx = (int)(e.tfinger.x * width);
         int fy = (int)(e.tfinger.y * height);
         int comp_x = (g_scuba_panel_x == 0) ? g_scuba_panel_w : 0;
+        if (g_scuba_menu.open && g_scuba_panel_w > 0 && fx >= g_scuba_panel_x && fx < g_scuba_panel_x + g_scuba_panel_w) {
+          if (e.type == SDL_FINGERDOWN) {
+            int mx = fx - g_scuba_panel_x;
+            int my = fy;
+            if (handle_menu_action(g_scuba_menu.on_touch(true, mx, my))) {
+              RA_Shutdown();
+              YabauseDeInit();
+              GlCleanShutdown();
+              return 0;
+            }
+          }
+          continue;
+        }
         if (g_scuba_panel_w > 0 && fx >= comp_x && fx < comp_x + g_scuba_panel_w) {
           int lx = fx - comp_x;
           int ly = fy;
@@ -1239,18 +1510,22 @@ int main(int argc, char** argv)
             else if (!g_scuba_dash.paused) ScspUnMuteAudio(1);
             g_scuba_dash.show_notice(g_scuba_dash.muted ? "MUTED" : "UNMUTED", 1.2);
           } else if (dact == scuba::ACT_MENU) {
-            bool opening = !g_scuba_menu.open;
-            g_scuba_menu.set_open(opening);
+            bool opening = !g_scuba_menu.open || g_scuba_menu.view != scuba::MV_MAIN;
+            g_scuba_menu.set_open(opening, scuba::MV_MAIN);
             if (opening) {
-              g_scuba_menu.light_theme = g_scuba_dash.light_theme;
-              g_scuba_menu.swapped = (g_scuba_panel_x != 0);
-              g_scuba_menu.hardcore = RA_HardcoreActive();
-              g_scuba_menu.slot = g_scuba_dash.slot;
-              g_scuba_menu.dsp_on = (g_scsp_dsp_off == 0);
-              g_scuba_menu.interlace_half = (g_interlace_half_menu != 0);
+              ScubaSyncMenuState();
               ScspMuteAudio(1);
-            } else if (!g_scuba_dash.muted && !g_scuba_dash.paused && !g_scuba_dash.fastfwd) {
-              ScspUnMuteAudio(1);
+            } else {
+              ScubaMaybeUnmute();
+            }
+          } else if (dact == scuba::ACT_CHEATS) {
+            bool opening = !g_scuba_menu.open || g_scuba_menu.view != scuba::MV_CHEATS;
+            g_scuba_menu.set_open(opening, scuba::MV_CHEATS);
+            if (opening) {
+              ScubaSyncMenuState();
+              ScspMuteAudio(1);
+            } else {
+              ScubaMaybeUnmute();
             }
           } else if (dact == scuba::ACT_SAVE) {
             g_scuba_m3_save_req = true;

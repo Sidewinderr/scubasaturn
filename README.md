@@ -1,137 +1,125 @@
-# yabasanshiro-pirry — source code
+<p align="center">
+  <img src="assets/scubasaturn-logo.png" width="320" alt="ScubaSaturn Logo"/>
+</p>
 
-Source code of **yabasanshiro-pirry**, a heavily optimized build of
-**Yaba Sanshiro** (Sega Saturn emulator) for R36S-class handhelds
-(RK3326: Cortex-A35 CPU, Mali-G31 GPU).
+# ScubaSaturn
 
-**Ready-to-use builds, installation guide and the list of tested games:**
-👉 **https://github.com/pirrypirrypirry/yabasanshiro-pirry-release**
+A dual-screen **Sega Saturn** emulator app for the **Anbernic RG DS running BananaOS (Linux, Panfrost GLES 3.1)**, ported from [`pirrypirrypirry/yabasanshiro-pirry`](https://github.com/pirrypirrypirry/yabasanshiro-pirry) (GPL-2.0-or-later).
 
-If you just want to play, you don't need anything from this repository —
-grab the binary from the release page above.
+- **Game screen (640×480):** Full-speed Saturn rendering via BananaOS zero-copy two-panel SDL (`SDL_VIDEODRIVER=offscreen`, `SDL_BANANA_PANELS=side`).
+- **Companion touch screen (640×480):** Peel-style dual-screen library before launch and a crash-proof CPU RGBA8888 touch dashboard with anti-aliased **Inter** TTF typography during gameplay.
+- **Language:** English only.
 
-## What this is
+> **Out of scope:** live game companions, reading emulated game memory, per-game overlay definitions, per-game hacks.
 
-This tree is based on the `pi4` branch of
-[devmiyax/yabause](https://github.com/devmiyax/yabause) (Yaba Sanshiro 2,
-`retro_arena` port, commit `f6f41dd6`). On top of it come the changes of
-yabasanshiro-pirry: speed work in the SH-2 dynarec and the video code, fixes
-for games that froze, crashed or didn't boot, graphics and sound fixes,
-multi-disc support via `.m3u`, and the extended in-game menu.
+---
 
-Every fix applies to all games — there are no per-game hacks and no hidden
-runtime switches. What you build here is exactly the released emulator.
+## Features
 
-Current version: **1.6.4**
+- **Zero-copy Panfrost GLES 3.1:** Tested on BananaOS `0.8.1`, Mali-G52 r1 (Mesa 25.0.7), Cortex-A55 (`-O3 -mcpu=cortex-a55`).
+- **Dual-screen Library (`run.py`):**
+  - 4×2 game grid on top; tabs (`All`, `Recent`, `Favorites`), cover art, play time, `SETTINGS`, `CHEATS`, and large `PLAY GAME` button on bottom.
+  - Full direct touch support (bottom Goodix evdev `fe5e0000.i2c`) plus D-pad and left analog stick.
+  - Background cover art fetching from `libretro-thumbnails/Sega_-_Saturn`.
+  - Background `.cht` cheat fetching from `libretro/libretro-database`, filter (`ALL / ON / OFF`), pagination, and an on-screen **Action Replay hex keypad** (`+ AR CODE`).
+  - Live **Controller Test** and **System Info** screens.
+  - Readable crash/error screen with exit code and log tail.
+- **In-Game Dashboard & Menu (`scuba_dashboard.h`, `scuba_menu.h`):**
+  - Pure CPU RGBA8888 + isolated GLES2 quad blitter (avoids NanoVG crashes on Mesa 25.0.7 Panfrost).
+  - Anti-aliased **Inter** TTF font with UTF-8/Latin decoding and fallback box for unsupported glyphs.
+  - Dashboard buttons: `PAUSE`, `FAST FWD` (`2x / 3x / Max`), `MUTE`, `SAVE` / `SLOT < >` / `LOAD` (tap-again confirmation), `NEXT DISC` (`.m3u`), `MENU`, `CHEATS`, `SCREENSHOT`.
+  - Center card displays cached cover art when available.
+  - Optional CPU-drawn **FPS / Speed Overlay** badge (`% speed`, `VDP1 fps`).
+  - In-game menu views: `Cheats` (auto save-state before first enable, Hardcore blocked), `Video & Display` (swap screens, 4:3/Stretch, Original/2x, frame skip, half-height BG, compute shader, theme), `Audio & Core` (CD/SFX volume, DSP, mute, Saturn system language, open CD tray), `Controls & Test` (presets + live evdev test), `System Info`.
+- **Single-source settings sync:** In-game changes are written to `userdata/config/scuba_overrides.conf` and merged back into `userdata/config/scubasaturn.json` on exit.
+- **Hardware & OS integration:**
+  - Read-only evdev `rocknix-singleadc-joypad` (**never** `EVIOCGRAB`s).
+  - Left analog stick (`ABS_X`/`ABS_Y`) mapped to D-pad with configurable deadzone (OR'd with physical D-pad).
+  - Direct top touchscreen reader (`fe5c0000.i2c`) when `SCUBA_SWAP=1` (gracefully disabled on RG DS Plus).
+  - Configurable RAM cartridge (`4mb`, `1mb`, `none`), save slot count (`5 / 10 / 20`), auto-save on exit / auto-load on start, performance profile (`balanced` / `performance`).
+  - Clean `SIGTERM` shutdown with backup RAM flush.
 
-## Building
+---
 
-The emulator is built as a native **aarch64 Linux** program. The release
-binaries are built on **Debian 13 (trixie), arm64** with GCC 14 and CMake 3.31.
-The resulting binary needs **glibc 2.38 or newer** on the handheld (dArkOS).
+## Controls (Default — RG DS)
 
-### 1. Install the build dependencies
-
-```bash
-sudo apt install build-essential cmake git pkg-config \
-    libsdl2-dev libgles-dev libegl-dev libgbm-dev libdrm-dev libudev-dev \
-    libasound2-dev libopenal-dev libpng-dev zlib1g-dev
-```
-
-### 2. Get the source
-
-```bash
-git clone --recursive https://github.com/pirrypirrypirry/yabasanshiro-pirry.git
-cd yabasanshiro-pirry
-```
-
-`--recursive` is required — it fetches the Eigen submodule used by the menu.
-If you already cloned without it: `git submodule update --init --recursive`.
-
-During the build CMake also downloads `libchdr`, `zlib` and `nlohmann/json`
-from GitHub and `libpng` from SourceForge, so the build machine needs internet
-access.
-
-### 3. Configure
-
-```bash
-mkdir build && cd build
-cmake ../yabause \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DYAB_PORTS=retro_arena \
-  -DYAB_WANT_DYNAREC_DEVMIYAX=ON \
-  -DYAB_WANT_VULKAN=OFF \
-  -DUSE_EGL=ON \
-  -DCMAKE_C_FLAGS="-O3 -mcpu=cortex-a35 -fno-strict-aliasing -D_GNU_SOURCE -Wno-implicit-function-declaration -Wno-incompatible-pointer-types -Wno-int-conversion" \
-  -DCMAKE_CXX_FLAGS="-O3 -mcpu=cortex-a35 -fno-strict-aliasing -D_GNU_SOURCE" \
-  -DCMAKE_EXE_LINKER_FLAGS="-Wl,--allow-multiple-definition"
-```
-
-Every option matters:
-
-| Option | Why |
+| RG DS Button | Saturn Button |
 |---|---|
-| `-DUSE_EGL=ON` | Without it the shaders are built for desktop OpenGL and the emulator fails with *"Cannot initialize shader"* on the handheld |
-| `-DYAB_WANT_DYNAREC_DEVMIYAX=ON` | The SH-2 dynarec — most of the speed comes from it |
-| `-mcpu=cortex-a35` | Tunes the code for the RK3326 |
-| `-Wno-…` flags | Parts of the old C code don't build with GCC 14 otherwise |
-| `--allow-multiple-definition` | `nvgCreateGLES3` is defined twice in the bundled nanovg/nanogui code |
+| Y / B / A | A / B / C |
+| L1 / X / R1 | X / Y / Z |
+| L2 / R2 | L / R |
+| Start | Start |
+| D-pad / Left Stick | D-pad |
+| **F** (`BTN_MODE`) | Open/close in-game menu |
+| **Select + Start** (or **Select + F**) | Quit to library |
+| **Select + R2** | Cycle Fast Forward (`Off → 2x → 3x → Max`) |
+| **Select + Up / Down** | Backlight brightness |
 
-### 4. Build
+Switch between `RG DS Default` and `Classic Arc` layouts in `Settings`.
 
-```bash
-make -j$(nproc)
-strip -o yabasanshiro-pirry src/retro_arena/yabasanshiro
+---
+
+## Directory Layout (Device)
+
+```text
+/data/banana/scubasaturn/
+  current -> 0.1.0
+  runtime/0.1.0/{scubasaturn, run.py, boxart.py, cheats.py, scubasaturn_update.py, VERSION}
+  userdata/
+    config/{scubasaturn.json, library_state.json}
+    saves/
+    states/
+    screenshots/
+    boxart/
+    logs/
+    .yabasanshiro/cheats/
+/data/roms/saturn/   (.chd, .cue, .iso, .m3u)
+/data/bios/          (optional: saturn_bios.bin / sega_101.bin / mpr-17933.bin)
 ```
 
-The finished emulator is `build/yabasanshiro-pirry`. Install it as
-described on the [release page](https://github.com/pirrypirrypirry/yabasanshiro-pirry-release#installation).
+---
 
-### Optional: build exactly like the release (LTO)
+## Building from Source
 
-The release binary additionally uses link-time optimization. Add `-flto=4 -fno-fat-lto-objects`
-to both `CMAKE_C_FLAGS` and `CMAKE_CXX_FLAGS`, and pass:
+Requires the Bootlin `aarch64--glibc--stable-2025.08-1` toolchain, CMake `3.31.6`, and target headers/libraries under `sysroot/` (see `scripts/build.sh`).
 
 ```bash
-  -DCMAKE_EXE_LINKER_FLAGS="-Wl,--allow-multiple-definition -flto=4 -O3 -mcpu=cortex-a35" \
-  -DCMAKE_AR=/usr/bin/gcc-ar -DCMAKE_RANLIB=/usr/bin/gcc-ranlib
+./scripts/build.sh
 ```
 
-### Building on an x86 PC (arm64 chroot)
+`scripts/build.sh` automatically compiles host `bin2c` with `/usr/bin/gcc`, swaps `libpng16.a` to `-lpng16` for the target shared library, builds `yabasanshiro` with `-O3 -mcpu=cortex-a55`, and outputs the stripped binary to `build/m0-a55/scubasaturn`.
 
-No arm64 machine at hand? An arm64 Debian chroot with QEMU user emulation
-works fine — it's how the releases are built. Expect a full build to take
-around 15 minutes.
+---
 
+## Installing on BananaOS
+
+### Option 1: One-file installer (Recommended)
+1. Download [`Install-ScubaSaturn.sh`](https://github.com/Sidewinderr/scubasaturn/releases/latest/download/Install-ScubaSaturn.sh) (or from `bananaos/Install-ScubaSaturn.sh` in this repository).
+2. Copy it into `/data/store/tiles/` on your RG DS (via Banana share / SD card / SSH).
+3. Launch **Apps → Install-ScubaSaturn** on the handheld.
+   - Downloads the latest release from GitHub, verifies **SHA-256**, installs under `/data/banana/scubasaturn/`, adds the **ScubaSaturn** tile with icon, and removes itself.
+4. Put your Saturn games (`.chd`, `.cue`, `.iso`, `.m3u`) in `/data/roms/saturn/`.
+5. *(Optional)* Put a Saturn BIOS (`saturn_bios.bin`, `sega_101.bin`, or `mpr-17933.bin`) in `/data/bios/`. HLE BIOS is active by default if no BIOS is present.
+
+### Option 2: Updating
+Open **ScubaSaturn → Settings → Check for Updates**. It checks GitHub Releases, verifies SHA-256, keeps the previous version for rollback, and preserves all saves and settings under `/data/banana/scubasaturn/userdata/`.
+
+### Option 3: Manual install
+Download `scubasaturn-0.1.0-bananaos-aarch64.tar.gz` and its `.sha256` from the [Releases](https://github.com/Sidewinderr/scubasaturn/releases/latest) page, verify the checksum, extract, and run:
 ```bash
-sudo apt install debootstrap qemu-user-static binfmt-support
-sudo debootstrap --arch=arm64 trixie /srv/trixie-arm64 http://deb.debian.org/debian
-sudo cp /etc/resolv.conf /srv/trixie-arm64/etc/
-sudo chroot /srv/trixie-arm64 /bin/bash
-# inside the chroot: steps 1–4 above
+python3 runtime/0.1.0/scubasaturn_update.py --setup .
 ```
 
- ### Building for RK3566 (Cortex-A55)
+*(No BIOS, ROMs, saves, or cover art are included in the repository or releases.)*
 
-  This project is developed and tested on RK3326 (Cortex-A35) only. An RK3326 build
-  also runs on RK3566 handhelds. To tune the build for that chip instead, replace
-  `-mcpu=cortex-a35` with `-mcpu=cortex-a55` in `CMAKE_C_FLAGS` and `CMAKE_CXX_FLAGS`
-  (step 3), and in `CMAKE_EXE_LINKER_FLAGS` if you use the LTO build above.
+---
 
-  **A Cortex-A55 build is for RK3566 only.** It can use CPU instructions that the
-  Cortex-A35 does not have, so expect illegal-instruction crashes on RK3326 devices.
+## Credits & Licensing
 
-  We don't test or publish RK3566 builds. A contributor reports that it runs on a
-  Powkiddy RGB30 with dArkOS and saw a small gain in one title, see
-  [PR #3](https://github.com/pirrypirrypirry/yabasanshiro-pirry/pull/3).
+Licensed under **GPL-2.0-or-later**.
 
-
-## License
-
-GPL-2.0-or-later, like Yaba Sanshiro / Yabause — see [LICENSE](LICENSE).
-The included third-party components and their licenses are listed in
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
-
-Yaba Sanshiro is developed by devMiyax and builds on Yabause by the Yabause
-team. All credit for the emulator itself goes to them; this repository only
-adds the R36S work on top.
+- Based on [`pirrypirrypirry/yabasanshiro-pirry`](https://github.com/pirrypirrypirry/yabasanshiro-pirry) by **pirry**, **devMiyax** (YabaSanshiro), and the **Yabause team**.
+- BananaOS dual-panel architecture and launcher references from **EasyCast** (`GPL-2.0`, artmanul7) and **EasyPSP** (`GPL-2.0-or-later`, artmanul7).
+- No code was copied from Peel (`GPL-3.0`).
+- **Inter** font by Rasmus Andersson (SIL OFL) loaded from BananaOS system fonts.
+- No BIOS, ROMs, saves, logs, or cover art are distributed with this project.
