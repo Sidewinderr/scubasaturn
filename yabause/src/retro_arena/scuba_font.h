@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // ScubaSaturn: lightweight CPU RGBA8888 drawing helpers + cached anti-aliased TTF font.
-// Uses stb_truetype.h bundled in yabause/src/nanovg/ with Inter-Regular.ttf on BananaOS.
+// Supports UTF-8 decoding with ASCII + Latin-1 + Latin Extended-A glyph caching,
+// and a crisp fallback box for unsupported codepoints (e.g. CJK).
+// Uses stb_truetype.h bundled in yabause/src/nanovg/ with Inter-Medium.ttf on BananaOS.
 #pragma once
 
 #include <math.h>
@@ -11,6 +13,7 @@
 #include <algorithm>
 #include <map>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #define STBTT_STATIC
@@ -35,6 +38,27 @@ static inline uint32_t BlendRGBA(uint32_t dst, uint32_t src, uint8_t alpha) {
     uint32_t g = (sg * a + dg * ia + 127u) / 255u;
     uint32_t b = (sb * a + db * ia + 127u) / 255u;
     return RGBA((uint8_t)r, (uint8_t)g, (uint8_t)b, 255);
+}
+
+static inline uint32_t Utf8Next(const char **p) {
+    const unsigned char *s = (const unsigned char *)*p;
+    if (!s || !*s) return 0;
+    uint32_t c = s[0];
+    if (c < 0x80) { *p += 1; return c; }
+    if ((c & 0xE0) == 0xC0 && s[1]) {
+        *p += 2;
+        return ((c & 0x1F) << 6) | (s[1] & 0x3F);
+    }
+    if ((c & 0xF0) == 0xE0 && s[1] && s[2]) {
+        *p += 3;
+        return ((c & 0x0F) << 12) | ((s[1] & 0x3F) << 6) | (s[2] & 0x3F);
+    }
+    if ((c & 0xF8) == 0xF0 && s[1] && s[2] && s[3]) {
+        *p += 4;
+        return ((c & 0x07) << 18) | ((s[1] & 0x3F) << 12) | ((s[2] & 0x3F) << 6) | (s[3] & 0x3F);
+    }
+    *p += 1;
+    return 0xFFFD;
 }
 
 struct ThemeColors {
@@ -90,9 +114,9 @@ public:
         if (!loaded()) return (int)strlen(s) * (px_size * 3 / 5);
         SizeCache &sc = get_size(px_size);
         int w = 0;
-        for (const unsigned char *p = (const unsigned char *)s; *p; ++p) {
-            unsigned char ch = (*p >= 32 && *p < 127) ? *p : '?';
-            w += sc.glyphs[ch - 32].advance;
+        const char *p = s;
+        while (uint32_t cp = Utf8Next(&p)) {
+            w += get_glyph(sc, cp).advance;
         }
         return w;
     }
@@ -103,11 +127,29 @@ public:
         int baseline = cy + (sc.ascent + sc.descent) / 2;
         int pen_x = x;
         int limit_x = (max_w > 0) ? (x + max_w) : bw;
-        for (const unsigned char *p = (const unsigned char *)s; *p; ++p) {
-            unsigned char ch = (*p >= 32 && *p < 127) ? *p : '?';
-            const Glyph &g = sc.glyphs[ch - 32];
+        const char *p = s;
+        while (uint32_t cp = Utf8Next(&p)) {
+            const Glyph &g = get_glyph(sc, cp);
             if (max_w > 0 && pen_x + g.advance > limit_x) break;
-            if (g.w > 0 && g.h > 0 && !g.alpha.empty()) {
+            if (g.missing) {
+                // Draw a crisp hollow placeholder box for unsupported glyphs (e.g. CJK)
+                int bx = pen_x + 1;
+                int bh_box = std::max(6, (px_size * 7) / 10);
+                int bw_box = std::max(5, g.advance - 3);
+                int by = baseline - bh_box;
+                for (int i = 0; i < bw_box; ++i) {
+                    if (bx + i >= 0 && bx + i < bw) {
+                        if (by >= 0 && by < bh) buf[by * bw + bx + i] = col;
+                        if (by + bh_box - 1 >= 0 && by + bh_box - 1 < bh) buf[(by + bh_box - 1) * bw + bx + i] = col;
+                    }
+                }
+                for (int j = 0; j < bh_box; ++j) {
+                    if (by + j >= 0 && by + j < bh) {
+                        if (bx >= 0 && bx < bw) buf[(by + j) * bw + bx] = col;
+                        if (bx + bw_box - 1 >= 0 && bx + bw_box - 1 < bw) buf[(by + j) * bw + bx + bw_box - 1] = col;
+                    }
+                }
+            } else if (g.w > 0 && g.h > 0 && !g.alpha.empty()) {
                 int gx0 = pen_x + g.xoff;
                 int gy0 = baseline + g.yoff;
                 for (int gy = 0; gy < g.h; ++gy) {
@@ -141,12 +183,14 @@ public:
 private:
     struct Glyph {
         int w = 0, h = 0, xoff = 0, yoff = 0, advance = 0;
+        bool missing = false;
         std::vector<uint8_t> alpha;
     };
     struct SizeCache {
+        int px_size = 16;
         float scale = 1.0f;
         int ascent = 0, descent = 0;
-        Glyph glyphs[95];
+        std::unordered_map<uint32_t, Glyph> glyphs;
     };
 
     bool tried_ = false;
@@ -187,28 +231,44 @@ private:
         ok_ = true;
     }
 
+    Glyph &get_glyph(SizeCache &sc, uint32_t cp) {
+        auto it = sc.glyphs.find(cp);
+        if (it != sc.glyphs.end()) return it->second;
+        Glyph g;
+        int glyph_idx = stbtt_FindGlyphIndex(&info_, (int)cp);
+        if (glyph_idx == 0 && cp != ' ') {
+            // Unsupported codepoint (e.g. CJK/Japanese): crisp box fallback
+            g.missing = true;
+            g.advance = std::max(8, (sc.px_size * 5) / 8);
+            auto res = sc.glyphs.emplace(cp, std::move(g));
+            return res.first->second;
+        }
+        int adv = 0, lsb = 0;
+        stbtt_GetGlyphHMetrics(&info_, glyph_idx, &adv, &lsb);
+        g.advance = (int)roundf(adv * sc.scale);
+        int w = 0, h = 0, xoff = 0, yoff = 0;
+        unsigned char *bmp = stbtt_GetGlyphBitmap(&info_, 0, sc.scale, glyph_idx, &w, &h, &xoff, &yoff);
+        if (bmp && w > 0 && h > 0) {
+            g.w = w; g.h = h; g.xoff = xoff; g.yoff = yoff;
+            g.alpha.assign(bmp, bmp + (size_t)w * (size_t)h);
+        }
+        if (bmp) stbtt_FreeBitmap(bmp, nullptr);
+        auto res = sc.glyphs.emplace(cp, std::move(g));
+        return res.first->second;
+    }
+
     SizeCache &get_size(int px_size) {
         auto it = caches_.find(px_size);
         if (it != caches_.end()) return it->second;
         SizeCache sc;
+        sc.px_size = px_size;
         sc.scale = stbtt_ScaleForPixelHeight(&info_, (float)px_size);
         int a = 0, d = 0, lg = 0;
         stbtt_GetFontVMetrics(&info_, &a, &d, &lg);
         sc.ascent = (int)roundf(a * sc.scale);
         sc.descent = (int)roundf(d * sc.scale);
-        for (int ch = 32; ch < 127; ++ch) {
-            Glyph &g = sc.glyphs[ch - 32];
-            int adv = 0, lsb = 0;
-            stbtt_GetCodepointHMetrics(&info_, ch, &adv, &lsb);
-            g.advance = (int)roundf(adv * sc.scale);
-            int w = 0, h = 0, xoff = 0, yoff = 0;
-            unsigned char *bmp = stbtt_GetCodepointBitmap(&info_, 0, sc.scale, ch, &w, &h, &xoff, &yoff);
-            if (bmp && w > 0 && h > 0) {
-                g.w = w; g.h = h; g.xoff = xoff; g.yoff = yoff;
-                g.alpha.assign(bmp, bmp + (size_t)w * (size_t)h);
-            }
-            if (bmp) stbtt_FreeBitmap(bmp, nullptr);
-        }
+        // Pre-warm ASCII + common punctuation
+        for (uint32_t ch = 32; ch < 127; ++ch) get_glyph(sc, ch);
         auto res = caches_.emplace(px_size, std::move(sc));
         return res.first->second;
     }

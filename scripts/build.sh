@@ -7,6 +7,7 @@ CMAKE="${CMAKE:-$ROOT/toolchain/cmake-3.31.6-linux-x86_64/bin/cmake}"
 SYSROOT="${SYSROOT:-$ROOT/sysroot}"
 BUILD_DIR="${BUILD_DIR:-$ROOT/build/m0-a55}"
 STRIP="${TC}/bin/aarch64-buildroot-linux-gnu-strip"
+HOST_CC="${HOST_CC:-/usr/bin/gcc}"
 
 if [[ ! -x "$TC/bin/aarch64-buildroot-linux-gnu-gcc" ]]; then
   echo "ERROR: Bootlin toolchain not found at $TC" >&2
@@ -69,7 +70,25 @@ PKG_CONFIG_SYSROOT_DIR="$SYSROOT" \
   -DCMAKE_EXE_LINKER_FLAGS="$LINK_FLAGS" \
   "${EXTRA_CMAKE_ARGS[@]}"
 
-"$CMAKE" --build "$BUILD_DIR" -j"$(nproc)"
+# 1) Build host bin2c so nanogui resource embedding works under cross-compilation.
+#    First let CMake's bin2c target build (if clean dir), then overwrite with host binary.
+BIN2C_SRC="$(find "$ROOT/yabause" -name bin2c.c | head -n 1)"
+BIN2C_OUT="$BUILD_DIR/src/retro_arena/nanogui-sdl/bin2c"
+if [[ -n "$BIN2C_SRC" ]]; then
+  make -C "$BUILD_DIR" bin2c >/dev/null 2>&1 || true
+  mkdir -p "$(dirname "$BIN2C_OUT")"
+  "$HOST_CC" "$BIN2C_SRC" -o "$BIN2C_OUT"
+  touch "$BIN2C_OUT"
+fi
+
+# 2) Use device shared libpng16 instead of the static archive (avoids missing NEON symbols).
+LINK_TXT="$BUILD_DIR/src/retro_arena/CMakeFiles/yabause-retro-arena.dir/link.txt"
+if [[ -f "$LINK_TXT" ]]; then
+  sed -i 's|png/install/lib/libpng16.a|-lpng16|g' "$LINK_TXT"
+fi
+
+# 3) Build target directly (avoid CMake re-running the cross-compiled bin2c target).
+make -C "$BUILD_DIR" -j"$(nproc)"
 "$STRIP" -o "$BUILD_DIR/scubasaturn" "$BUILD_DIR/src/retro_arena/yabasanshiro"
 echo "Built: $BUILD_DIR/scubasaturn"
 ls -lh "$BUILD_DIR/scubasaturn"

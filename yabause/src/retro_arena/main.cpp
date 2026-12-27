@@ -376,6 +376,23 @@ static void ScubaCycleFastForward()
   }
 }
 
+static void ScubaSaveOverrides() {
+  FILE *f = fopen("/data/banana/scubasaturn/userdata/config/scuba_overrides.conf", "w");
+  if (!f) return;
+  fprintf(f, "swap=%d\n", g_scuba_panel_x != 0 ? 1 : 0);
+  fprintf(f, "aspect=%d\n", g_keep_aspect_rate);
+  fprintf(f, "resolution=%d\n", g_resolution_mode);
+  fprintf(f, "frame_skip=%d\n", g_frame_skip ? 1 : 0);
+  fprintf(f, "fps_overlay=%d\n", g_scuba_fps_overlay.enabled ? 1 : 0);
+  fprintf(f, "interlace_half=%d\n", g_interlace_half_menu ? 1 : 0);
+  fprintf(f, "theme=%s\n", g_scuba_dash.light_theme ? "light" : "dark");
+  fprintf(f, "cd_vol=%d\n", g_scuba_menu.cd_vol);
+  fprintf(f, "sfx_vol=%d\n", g_scuba_menu.sfx_vol);
+  fprintf(f, "dsp=%d\n", g_scsp_dsp_off == 0 ? 1 : 0);
+  fprintf(f, "layout_preset=%d\n", g_scuba_joy.layout_preset);
+  fclose(f);
+}
+
 static void ScubaRefreshMenuCheats() {
   g_scuba_menu.cheats.clear();
   g_scuba_menu.cheat_file_name = g_scuba_cheat_file;
@@ -957,6 +974,9 @@ int main(int argc, char** argv)
   if (getenv("SCUBA_FPS_OVERLAY") && strcmp(getenv("SCUBA_FPS_OVERLAY"), "1") == 0) {
     g_scuba_fps_overlay.enabled = true;
   }
+  if (getenv("SCUBA_LAYOUT")) {
+    g_scuba_joy.layout_preset = atoi(getenv("SCUBA_LAYOUT"));
+  }
   if (g_scuba_panel_w > 0) {
     if (g_scuba_panel_x != 0) g_scuba_top_touch.open_device();
     g_scuba_menu.rom_name = gtitle;
@@ -1017,19 +1037,7 @@ int main(int argc, char** argv)
   int frame_cont = 0;
   int event_count = 0;
   bool scuba_select_held = false;
-  while(true) {
-    if (g_scuba_terminate) {
-      if (getenv("SCUBA_STATS")) {
-        fprintf(stderr, "[SCUBA] SIGTERM received, flushing backup RAM and exiting...\n");
-        fflush(stderr);
-      }
-      RA_Shutdown();
-      YabauseDeInit();
-      GlCleanShutdown();
-      return 0;
-    }
-    {
-      auto handle_menu_action = [&](int mid) -> bool {
+  auto handle_menu_action = [&](int mid) -> bool {
         if (mid == scuba::MA_NONE) return false;
         if (mid == scuba::MA_RESUME) {
           g_scuba_menu.set_open(false);
@@ -1116,10 +1124,25 @@ int main(int argc, char** argv)
           pr.setBool("cheat " + std::to_string(tg), new_en);
           ScubaRefreshMenuCheats();
         } else if (mid == scuba::MA_QUIT) {
+          ScubaSaveOverrides();
           return true;
         }
+        ScubaSaveOverrides();
         return false;
       };
+
+  while(true) {
+    if (g_scuba_terminate) {
+      if (getenv("SCUBA_STATS")) {
+        fprintf(stderr, "[SCUBA] SIGTERM received, flushing backup RAM and exiting...\n");
+        fflush(stderr);
+      }
+      RA_Shutdown();
+      YabauseDeInit();
+      GlCleanShutdown();
+      return 0;
+    }
+    {
 
       int mkey = -1;
       int act = g_scuba_joy.poll(getenv("SCUBA_STATS") != nullptr, g_scuba_menu.open, &mkey);
@@ -1388,6 +1411,19 @@ int main(int argc, char** argv)
         int fx = (int)(e.tfinger.x * width);
         int fy = (int)(e.tfinger.y * height);
         int comp_x = (g_scuba_panel_x == 0) ? g_scuba_panel_w : 0;
+        if (g_scuba_menu.open && g_scuba_panel_w > 0 && fx >= g_scuba_panel_x && fx < g_scuba_panel_x + g_scuba_panel_w) {
+          if (e.type == SDL_FINGERDOWN) {
+            int mx = fx - g_scuba_panel_x;
+            int my = fy;
+            if (handle_menu_action(g_scuba_menu.on_touch(true, mx, my))) {
+              RA_Shutdown();
+              YabauseDeInit();
+              GlCleanShutdown();
+              return 0;
+            }
+          }
+          continue;
+        }
         if (g_scuba_panel_w > 0 && fx >= comp_x && fx < comp_x + g_scuba_panel_w) {
           int lx = fx - comp_x;
           int ly = fy;

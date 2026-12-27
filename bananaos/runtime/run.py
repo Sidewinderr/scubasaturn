@@ -734,6 +734,27 @@ class DualLibrary:
         return self.chosen
 
 
+def merge_overrides(settings: dict) -> None:
+    ov = USER / "config" / "scuba_overrides.conf"
+    if not ov.is_file():
+        return
+    try:
+        for line in ov.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k, v = k.strip(), v.strip()
+            if k in ("swap", "frame_skip", "fps_overlay", "interlace_half", "dsp"):
+                settings[k] = (v == "1")
+            elif k in ("aspect", "resolution", "cd_vol", "sfx_vol", "layout_preset"):
+                settings[k] = int(v)
+            elif k == "theme" and v in ("light", "dark", "auto"):
+                settings[k] = v
+        ov.unlink()
+    except Exception:
+        pass
+
+
 def main() -> int:
     USER.mkdir(parents=True, exist_ok=True)
     for sub in ("config", "saves", "states", "screenshots", "logs", "boxart", ".yabasanshiro/cheats"):
@@ -783,6 +804,7 @@ def main() -> int:
                 env["SCUBA_FPS_OVERLAY"] = "1"
             else:
                 env.pop("SCUBA_FPS_OVERLAY", None)
+            env["SCUBA_LAYOUT"] = str(int(settings.get("layout_preset", 0)))
             th = settings.get("theme", "auto")
             if th in ("light", "dark"):
                 env["SCUBA_THEME"] = th
@@ -801,6 +823,8 @@ def main() -> int:
             with log.open("a", encoding="utf-8") as lf:
                 proc = subprocess.run(cmd, env=env, stdout=lf, stderr=subprocess.STDOUT)
             log_line(log, f"EXIT={proc.returncode} (returning to library)")
+            merge_overrides(settings)
+            save_json(settings_path, settings)
     except Exception as exc:
         log_line(log, f"ERROR: {exc}")
         return 1
